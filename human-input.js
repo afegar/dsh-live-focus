@@ -150,6 +150,22 @@ export class HumanInput {
     return this.request({ cmd: 'type', text, cps }, 600000)
   }
 
+  /**
+   * Move to a field, click it, wait for the caret, then type over at least `minMs`.
+   * This is the human sequence: pointer first, caret second, keys third.
+   */
+  focusType(x, y, text, options = {}) {
+    return this.request({
+      cmd: 'focustype',
+      x: Math.round(x),
+      y: Math.round(y),
+      text,
+      cps: options.cps,
+      minMs: options.minMs,
+      waitMs: options.waitMs,
+    }, 600000)
+  }
+
   key(vk) {
     return this.request({ cmd: 'key', vk })
   }

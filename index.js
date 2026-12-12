@@ -64,6 +64,8 @@ export function apply(ctx, config = {}) {
     lastSeq: 0,
     lastCleanup: null,
     lastTurnSession: '',
+    turnStarts: 0,
+    turnEnds: 0,
   }
 
   const log = (...args) => {
@@ -109,6 +111,8 @@ export function apply(ctx, config = {}) {
     unknownActive,
     lastCleanup: state.lastCleanup,
     lastTurnSession: state.lastTurnSession,
+    turnStarts: state.turnStarts,
+    turnEnds: state.turnEnds,
   })
 
   const report = (sessionId, seq) => {
@@ -171,8 +175,10 @@ export function apply(ctx, config = {}) {
           lastCleanupAt: { type: 'number' },
           lastCleanupMinimized: { type: 'number' },
           lastCleanupClosed: { type: 'number' },
+          turnStarts: { type: 'number' },
+          turnEnds: { type: 'number' },
         },
-        required: ['enabled', 'activeSessionId', 'reportedAt', 'allowed', 'denied', 'unknownActive', 'lastCleanupAt', 'lastCleanupMinimized', 'lastCleanupClosed'],
+        required: ['enabled', 'activeSessionId', 'reportedAt', 'allowed', 'denied', 'unknownActive', 'lastCleanupAt', 'lastCleanupMinimized', 'lastCleanupClosed', 'turnStarts', 'turnEnds'],
         additionalProperties: false,
       },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
@@ -189,6 +195,8 @@ export function apply(ctx, config = {}) {
         lastCleanupAt: current.lastCleanup?.at ?? 0,
         lastCleanupMinimized: current.lastCleanup?.minimized ?? 0,
         lastCleanupClosed: current.lastCleanup?.closed ?? 0,
+        turnStarts: current.turnStarts ?? 0,
+        turnEnds: current.turnEnds ?? 0,
       }
     },
   }))
@@ -197,6 +205,9 @@ export function apply(ctx, config = {}) {
   const typingCps = Number.isFinite(config.typingCharsPerSecond) && config.typingCharsPerSecond > 0
     ? config.typingCharsPerSecond
     : 7.5
+  const typingMinMs = Number.isFinite(config.typingMinDurationMs) && config.typingMinDurationMs >= 0
+    ? config.typingMinDurationMs
+    : 2500
 
   if (human) {
     ctx.effect(() => () => human.dispose())
@@ -286,12 +297,16 @@ export function apply(ctx, config = {}) {
 
     ctx.effect(() => ctx.tools.register({
       name: 'human_type',
-      description: 'Type text as individual key events with a human rhythm: variable per-key delay, a beat at punctuation, nothing pasted through the clipboard. Use it when the person should see text appear character by character in a real window.',
+      description: 'Type into a field the way a person does: pass x and y and the pointer travels there, clicks the field, waits until the caret is really in an input, then types one key at a time for at least minDurationMs. Without x/y it only sends keys to the current focus.',
       parameters: {
         type: 'object',
         properties: {
           text: { type: 'string', description: 'Text to type. Newlines press Enter.' },
           cps: { type: 'number', description: 'Average characters per second; 6-9 reads as a normal typist.' },
+          x: { type: 'number', description: 'Physical screen x of the field to focus first.' },
+          y: { type: 'number', description: 'Physical screen y of the field to focus first.' },
+          minDurationMs: { type: 'number', description: 'Stretch the typing so it never finishes faster than this; default 2500.' },
+          waitForInput: { type: 'boolean', description: 'Wait for the caret before the first key; default true when x/y are given.' },
         },
         required: ['text'],
         additionalProperties: false,
@@ -299,8 +314,8 @@ export function apply(ctx, config = {}) {
       output: {
         schema: {
           type: 'object',
-          properties: { typed: { type: 'number' }, cps: { type: 'number' } },
-          required: ['typed', 'cps'],
+          properties: { typed: { type: 'number' }, cps: { type: 'number' }, focused: { type: 'string' } },
+          required: ['typed', 'cps', 'focused'],
           additionalProperties: false,
         },
         render: renderValue,
@@ -308,9 +323,17 @@ export function apply(ctx, config = {}) {
       execute: async (args) => {
         const cps = Number.isFinite(args.cps) && args.cps > 0 ? args.cps : typingCps
         const text = typeof args.text === 'string' ? args.text : ''
-        await human.type(text, cps)
+        const minMs = Number.isFinite(args.minDurationMs) && args.minDurationMs >= 0 ? args.minDurationMs : typingMinMs
+        let focused = 'unchanged'
+        const hasPoint = Number.isFinite(args.x) && Number.isFinite(args.y)
+        if (hasPoint) {
+          const reply = await human.focusType(args.x, args.y, text, { cps, minMs })
+          focused = typeof reply.cursor === 'string' ? reply.cursor : 'unknown'
+        } else {
+          await human.type(text, cps)
+        }
         void noteUsedWindow()
-        return { typed: text.length, cps }
+        return { typed: text.length, cps, focused }
       },
     }))
 
@@ -347,6 +370,9 @@ export function apply(ctx, config = {}) {
     : 'minimize'
   const cleanupOnlyTouched = config.cleanupOnlyTouched === true
   const turns = new Map()
+  // Windows this plugin actually put the pointer into, even across a reload that
+  // lost the turn baseline. Cleanup falls back to this set.
+  const touched = new Set()
 
   /** Snapshot the windows that exist when a turn starts. */
   const captureTurnBaseline = async (sessionId) => {
@@ -367,14 +393,14 @@ export function apply(ctx, config = {}) {
   const noteUsedWindow = async () => {
     if (!human) return
     const sessionId = activeNow()
-    if (!sessionId) return
-    const entry = turns.get(sessionId)
-    if (!entry) return
+    const entry = sessionId ? turns.get(sessionId) : undefined
     try {
       const foreground = await human.foreground()
       if (!foreground) return
       const hwnd = Number(foreground.hwnd)
-      if (Number.isFinite(hwnd) && hwnd > 0) entry.used.add(hwnd)
+      if (!Number.isFinite(hwnd) || hwnd <= 0) return
+      touched.add(hwnd)
+      if (entry) entry.used.add(hwnd)
     } catch {
       /* window identity is best effort */
     }
@@ -387,11 +413,15 @@ export function apply(ctx, config = {}) {
   const cleanUpTurn = async (sessionId) => {
     const entry = turns.get(sessionId)
     turns.delete(sessionId)
-    if (!human || cleanupAfterTurn === 'off') return { minimized: 0, closed: 0 }
+    if (!human || cleanupAfterTurn === 'off') {
+      touched.clear()
+      return { minimized: 0, closed: 0 }
+    }
     try {
       const list = await human.windows()
       const hostPid = process.pid
       const plan = new Map()
+      const titles = new Map()
       for (const window of list) {
         const hwnd = Number(window.hwnd)
         if (!Number.isFinite(hwnd) || hwnd <= 0) continue
@@ -399,12 +429,13 @@ export function apply(ctx, config = {}) {
         if (Number(window.pid) === hostPid) continue
         if (SKIP_CLASSES.has(String(window.cls || ''))) continue
         if (!String(window.title || '').trim()) continue
-        const used = entry?.used?.has(hwnd) === true
+        const used = entry?.used?.has(hwnd) === true || touched.has(hwnd)
         const opened = entry ? !entry.baseline.has(hwnd) : false
         if (!used && !opened) continue
         if (cleanupOnlyTouched && !used) continue
         const action = opened && cleanupAfterTurn === 'close' ? 'close' : 'minimize'
         plan.set(hwnd, action)
+        if (plan.size <= 8) titles.set(hwnd, String(window.title || ''))
       }
       let minimized = 0
       let closed = 0
@@ -430,9 +461,12 @@ export function apply(ctx, config = {}) {
         candidates: plan.size,
         minimized,
         closed,
+        targets: [...titles].map(([hwnd, title]) => ({ hwnd, title })),
       }
+      touched.clear()
       return { minimized, closed }
     } catch {
+      touched.clear()
       return { minimized: 0, closed: 0 }
     }
   }
@@ -461,8 +495,10 @@ export function apply(ctx, config = {}) {
         const sessionId = session?.id
         if (!sessionId) return
         if (type === 'turn/start') {
+          state.turnStarts += 1
           state.lastTurnSession = sessionId
         }
+        if (type === 'turn/end') state.turnEnds += 1
         if (sessionId !== activeNow()) return
         if (type === 'turn/start') {
           void captureTurnBaseline(sessionId)

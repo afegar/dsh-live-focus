@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0
+
+- `human_type` now focuses first: pass `x`/`y` and the pointer travels to the
+  field, clicks it, waits until the focused element really is an input (UIA
+  Edit/Document/TextPattern, I-beam as fallback), then types.
+- Typing never lands in one instant: `minDurationMs` (default 2500, config
+  `typingMinDurationMs`) stretches the per-key delay so even a short string
+  takes a human moment.
+- Turn cleanup now survives a plugin reload: a window touched by the human tools
+  is remembered independently of the turn baseline and is still minimized at
+  turn end.
+- `live_focus_status` reports `turnStarts`/`turnEnds` so the event wiring is
+  observable.
+
 ## 0.3.0
 
 - New: after a turn ends, the plugin puts away the windows that turn opened or

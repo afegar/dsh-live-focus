@@ -83,8 +83,13 @@ dsh plugin --profile desktop add /绝对路径/dsh-live-focus
 | `human_type` | 一个字符一次 Unicode 按键：每键 55%~150% 随机间隔，标点后再多停 120~330ms，换行真的按回车 |
 | `human_key` | 按一个虚拟键（13 回车 / 9 Tab / 27 Esc），按住约 25ms |
 
-浏览器里推荐这样串：取到元素坐标 → `human_move` 划过去 → `human_click` 点下去 →
-输入用 `human_type` 逐字敲 → `human_key 13` 提交。人看到的是指针划过去、字一个个出现。
+**先聚焦再输入**：`human_type` 传 `x`/`y` 时，指针先划到输入框、点一下、**等焦点真的落在输入控件上**
+（UIA 的 Edit/Document/TextPattern；拿不到就用 I 形光标兜底），才开始敲第一个键。
+而且**不会一瞬间写完**：`minDurationMs`（默认 2500，配置 `typingMinDurationMs`）会把每键间隔撑开，
+11 个字符也至少两秒半。
+
+浏览器里推荐这样串：取到元素坐标 → `human_type {x, y, text}` 一步完成聚焦与输入 →
+`human_key 13` 提交。人看到的是指针划过去、输入框亮起来、字一个个出现。
 
 实现上是一个常驻的 Windows PowerShell 子进程（`scripts/windows-input.ps1`，SendInput），
 文本按 ASCII 转义传过去，避免编码问题；不经过剪贴板，也不写系统输入历史。
@@ -110,6 +115,8 @@ dsh plugin --profile desktop add /绝对路径/dsh-live-focus
 - **不碰**：DSH 自己的窗口、任务栏/桌面等外壳窗口、没有标题的辅助窗口；一轮最多处理 12 个。
 - 你在回合里**自己**开的窗口也会被算作“新出现”的窗口。介意的话设 `cleanupOnlyTouched: true`，
   就只处理 agent 真正点过/输入过的窗口。
+- 即使插件在回合中途重载、丢失了“回合开始时的窗口基线”，只要这一轮指针点过/输入过某个窗口，
+  它仍然会在回合结束时被收走。
 
 也可以让 agent 手动触发一次：`human_cleanup_windows`。
 
@@ -127,6 +134,7 @@ dsh plugin --profile desktop add /绝对路径/dsh-live-focus
     toolPrefixes: ["mcp__wincu__", "human_"]
     unknownActive: allow
     typingCharsPerSecond: 7.5
+    typingMinDurationMs: 2500
     cleanupAfterTurn: minimize
     cleanupOnlyTouched: false
 ```
@@ -139,6 +147,7 @@ dsh plugin --profile desktop add /绝对路径/dsh-live-focus
 | `activeTtlMs` | `0` | 上报多久后失效（毫秒），`0` 表示一直有效 |
 | `allowChildSessions` | `false` | 是否放行活动对话的子代理 |
 | `typingCharsPerSecond` | `7.5` | `human_type` 的默认打字速度 |
+| `typingMinDurationMs` | `2500` | 一次输入至少持续多久（毫秒） |
 | `cleanupAfterTurn` | `"minimize"` | 回合结束怎么处理这一轮用过的窗口：`minimize` / `close` / `off` |
 | `cleanupOnlyTouched` | `false` | 只处理 agent 真正点过/输入过的窗口，忽略其他新出现的窗口 |
 

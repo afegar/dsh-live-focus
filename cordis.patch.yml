@@ -8,5 +8,6 @@
           - human_
         unknownActive: allow
         typingCharsPerSecond: 7.5
+        typingMinDurationMs: 2500
         cleanupAfterTurn: minimize
         cleanupOnlyTouched: false

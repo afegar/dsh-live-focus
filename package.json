@@ -1,7 +1,7 @@
 {
   "name": "dsh-live-focus",
-  "version": "0.3.0",
-  "description": "Only the conversation on screen may drive the desktop, it drives it like a person, and it puts its windows away when the turn ends.",
+  "version": "0.4.0",
+  "description": "Only the conversation on screen may drive the desktop; it aims, clicks, waits for the caret and types at a human pace, then puts its windows away.",
   "type": "module",
   "main": "index.js",
   "exports": {
