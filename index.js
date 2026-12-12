@@ -208,6 +208,18 @@ export function apply(ctx, config = {}) {
   const typingMinMs = Number.isFinite(config.typingMinDurationMs) && config.typingMinDurationMs >= 0
     ? config.typingMinDurationMs
     : 2500
+  const shortTextLimit = Number.isFinite(config.typingShortTextLimit) ? config.typingShortTextLimit : 24
+  const typingShortMs = Number.isFinite(config.typingShortMs) ? config.typingShortMs : 1600
+  const typingLongMs = Number.isFinite(config.typingLongMs) ? config.typingLongMs : 5500
+  const returnToHarness = config.returnToHarness !== false
+
+  /** An even cadence: short text takes about 1.6 s, longer content about 5.5 s. */
+  const typingDuration = (text) => {
+    const length = typeof text === 'string' ? text.length : 0
+    if (length <= 0) return 0
+    if (length <= shortTextLimit) return Math.min(2000, Math.max(1000, typingShortMs))
+    return Math.min(6000, Math.max(5000, typingLongMs))
+  }
 
   if (human) {
     ctx.effect(() => () => human.dispose())
@@ -297,7 +309,7 @@ export function apply(ctx, config = {}) {
 
     ctx.effect(() => ctx.tools.register({
       name: 'human_type',
-      description: 'Type into a field the way a person does: pass x and y and the pointer travels there, clicks the field, waits until the caret is really in an input, then types one key at a time for at least minDurationMs. Without x/y it only sends keys to the current focus.',
+      description: 'Type into a field the way a person does: pass x and y and the pointer visibly travels there, clicks the field, waits until the caret is really in an input, then types one key at a time at an even cadence (about 1.6 s for short text, 5.5 s for long). Without x/y it only sends keys to the current focus.',
       parameters: {
         type: 'object',
         properties: {
@@ -306,6 +318,7 @@ export function apply(ctx, config = {}) {
           x: { type: 'number', description: 'Physical screen x of the field to focus first.' },
           y: { type: 'number', description: 'Physical screen y of the field to focus first.' },
           minDurationMs: { type: 'number', description: 'Stretch the typing so it never finishes faster than this; default 2500.' },
+          durationMs: { type: 'number', description: 'Total typing time; by default about 1.6 s for short text and 5.5 s for long text, at an even cadence.' },
           waitForInput: { type: 'boolean', description: 'Wait for the caret before the first key; default true when x/y are given.' },
         },
         required: ['text'],
@@ -314,8 +327,8 @@ export function apply(ctx, config = {}) {
       output: {
         schema: {
           type: 'object',
-          properties: { typed: { type: 'number' }, cps: { type: 'number' }, focused: { type: 'string' } },
-          required: ['typed', 'cps', 'focused'],
+          properties: { typed: { type: 'number' }, cps: { type: 'number' }, focused: { type: 'string' }, durationMs: { type: 'number' } },
+          required: ['typed', 'cps', 'focused', 'durationMs'],
           additionalProperties: false,
         },
         render: renderValue,
@@ -324,16 +337,19 @@ export function apply(ctx, config = {}) {
         const cps = Number.isFinite(args.cps) && args.cps > 0 ? args.cps : typingCps
         const text = typeof args.text === 'string' ? args.text : ''
         const minMs = Number.isFinite(args.minDurationMs) && args.minDurationMs >= 0 ? args.minDurationMs : typingMinMs
+        const durationMs = Number.isFinite(args.durationMs) && args.durationMs > 0
+          ? args.durationMs
+          : typingDuration(text)
         let focused = 'unchanged'
         const hasPoint = Number.isFinite(args.x) && Number.isFinite(args.y)
         if (hasPoint) {
-          const reply = await human.focusType(args.x, args.y, text, { cps, minMs })
+          const reply = await human.focusType(args.x, args.y, text, { cps, minMs, durationMs })
           focused = typeof reply.cursor === 'string' ? reply.cursor : 'unknown'
         } else {
-          await human.type(text, cps)
+          await human.type(text, cps, durationMs)
         }
         void noteUsedWindow()
-        return { typed: text.length, cps, focused }
+        return { typed: text.length, cps, focused, durationMs }
       },
     }))
 
@@ -461,7 +477,22 @@ export function apply(ctx, config = {}) {
         candidates: plan.size,
         minimized,
         closed,
+        harnessFocused: false,
         targets: [...titles].map(([hwnd, title]) => ({ hwnd, title })),
+      }
+      // End where the person is: back on the DeepSeek Harness window.
+      if (returnToHarness) {
+        const harness = list.find((window) => Number(window.pid) === hostPid
+          && window.visible
+          && String(window.title || '').trim())
+        if (harness) {
+          try {
+            await human.activate(harness.hwnd)
+            state.lastCleanup.harnessFocused = true
+          } catch {
+            /* returning to the harness is best effort */
+          }
+        }
       }
       touched.clear()
       return { minimized, closed }

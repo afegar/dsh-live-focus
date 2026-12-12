@@ -146,8 +146,8 @@ export class HumanInput {
     })
   }
 
-  type(text, cps) {
-    return this.request({ cmd: 'type', text, cps }, 600000)
+  type(text, cps, durationMs) {
+    return this.request({ cmd: 'type', text, cps, durationMs }, 600000)
   }
 
   /**
@@ -163,7 +163,14 @@ export class HumanInput {
       cps: options.cps,
       minMs: options.minMs,
       waitMs: options.waitMs,
+      durationMs: options.durationMs,
+      moveMs: options.moveMs,
     }, 600000)
+  }
+
+  /** Bring a window to the front, restoring it first if it was minimized. */
+  activate(hwnd) {
+    return this.request({ cmd: 'activate', hwnd: Math.round(hwnd) }, 20000)
   }
 
   key(vk) {

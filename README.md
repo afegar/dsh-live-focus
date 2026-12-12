@@ -83,10 +83,12 @@ dsh plugin --profile desktop add /绝对路径/dsh-live-focus
 | `human_type` | 一个字符一次 Unicode 按键：每键 55%~150% 随机间隔，标点后再多停 120~330ms，换行真的按回车 |
 | `human_key` | 按一个虚拟键（13 回车 / 9 Tab / 27 Esc），按住约 25ms |
 
-**先聚焦再输入**：`human_type` 传 `x`/`y` 时，指针先划到输入框、点一下、**等焦点真的落在输入控件上**
-（UIA 的 Edit/Document/TextPattern；拿不到就用 I 形光标兜底），才开始敲第一个键。
-而且**不会一瞬间写完**：`minDurationMs`（默认 2500，配置 `typingMinDurationMs`）会把每键间隔撑开，
-11 个字符也至少两秒半。
+**先聚焦再输入**：`human_type` 传 `x`/`y` 时，指针先**用约 520ms 肉眼可见地划到输入框**、点一下、
+**等焦点真的落在输入控件上**（UIA 的 Edit/Document/TextPattern；拿不到就用 I 形光标兜底），
+才开始敲第一个键。
+
+**匀速，而且看得见过程**：短文本约 **1.6 秒**、长内容约 **5.5 秒**（`typingShortMs` / `typingLongMs`，
+分界 `typingShortTextLimit`，默认 24 字符），每个键的间隔固定，不再忽快忽慢。
 
 浏览器里推荐这样串：取到元素坐标 → `human_type {x, y, text}` 一步完成聚焦与输入 →
 `human_key 13` 提交。人看到的是指针划过去、输入框亮起来、字一个个出现。
@@ -117,6 +119,7 @@ dsh plugin --profile desktop add /绝对路径/dsh-live-focus
   就只处理 agent 真正点过/输入过的窗口。
 - 即使插件在回合中途重载、丢失了“回合开始时的窗口基线”，只要这一轮指针点过/输入过某个窗口，
   它仍然会在回合结束时被收走。
+- 收尾之后**回到 DeepSeek Harness**：把 DSH 窗口提到最前（`returnToHarness`，默认开）。
 
 也可以让 agent 手动触发一次：`human_cleanup_windows`。
 
@@ -135,8 +138,11 @@ dsh plugin --profile desktop add /绝对路径/dsh-live-focus
     unknownActive: allow
     typingCharsPerSecond: 7.5
     typingMinDurationMs: 2500
+    typingShortMs: 1600
+    typingLongMs: 5500
     cleanupAfterTurn: minimize
     cleanupOnlyTouched: false
+    returnToHarness: true
 ```
 
 | 键 | 默认 | 含义 |
@@ -148,8 +154,12 @@ dsh plugin --profile desktop add /绝对路径/dsh-live-focus
 | `allowChildSessions` | `false` | 是否放行活动对话的子代理 |
 | `typingCharsPerSecond` | `7.5` | `human_type` 的默认打字速度 |
 | `typingMinDurationMs` | `2500` | 一次输入至少持续多久（毫秒） |
+| `typingShortMs` | `1600` | 短文本的目标输入时长 |
+| `typingLongMs` | `5500` | 长内容的目标输入时长 |
+| `typingShortTextLimit` | `24` | 多少字符以内算“短文本” |
 | `cleanupAfterTurn` | `"minimize"` | 回合结束怎么处理这一轮用过的窗口：`minimize` / `close` / `off` |
 | `cleanupOnlyTouched` | `false` | 只处理 agent 真正点过/输入过的窗口，忽略其他新出现的窗口 |
+| `returnToHarness` | `true` | 收尾后把 DSH 窗口提到最前 |
 
 `config` 是**整体替换**，不是深合并——只写你要改的键会把其余键恢复默认，所以把要用的都列上。
 

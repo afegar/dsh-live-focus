@@ -20,16 +20,14 @@ The Web client registers a zero-size entry in the session-scoped
 the entry mounts it reports that identity to the Host; when you switch
 conversations the entry unmounts and reports an empty identity, and the new
 conversation's entry reports itself. Reports carry a monotonic sequence number,
-so a late cleanup can never overwrite a newer conversation. A slow heartbeat and
-a re-report on focus restore the identity after a Host reload.
+so a late cleanup can never overwrite a newer conversation.
 
 ## How a call is judged
 
 1. `enabled` is false: nothing is judged.
 2. The tool name does not start with a configured prefix: not a desktop call.
-3. No conversation has been reported yet: the last conversation that started a
-   turn is used (`fallbackActive: last-turn`), otherwise `unknownActive`
-   decides (`allow` by default, so a fresh profile keeps working).
+3. No conversation has been reported yet: `unknownActive` decides (`allow` by
+   default, so a fresh profile keeps working).
 4. The calling conversation is the reported one: allowed.
 5. `allowChildSessions` is on and the caller's session has the reported one as
    `parentSession`: allowed.
@@ -46,13 +44,14 @@ a re-report on focus restore the identity after a Host reload.
 | `activeTtlMs` | `0` | age in ms after which a report stops being trusted |
 | `allowChildSessions` | `false` | allow a subagent of the active conversation |
 | `typingCharsPerSecond` | `7.5` | default `human_type` speed |
-| `typingMinDurationMs` | `2500` | shortest time one `human_type` call may take |
-| `cleanupAfterTurn` | `"minimize"` | `minimize`, `close` or `off` |
-| `cleanupOnlyTouched` | `false` | only windows the agent clicked or typed into |
+| `typingShortMs` | `1600` | target duration for short text |
+| `typingLongMs` | `5500` | target duration for long content |
+| `typingShortTextLimit` | `24` | characters below which text counts as short |
+| `returnToHarness` | `true` | bring the DSH window back to the front after cleanup |
 
 ## Human-like input
 
-The bundle owns a persistent Windows PowerShell helper
+The bundle also owns a persistent Windows PowerShell helper
 (`scripts/windows-input.ps1`) that performs real pointer and keyboard input
 through `SendInput`. It never uses background window messages or the clipboard.
 
@@ -61,16 +60,16 @@ through `SendInput`. It never uses background window messages or the clipboard.
 | `human_position` | reads the pointer position in physical screen pixels |
 | `human_move` | follows a cubic Bezier path with a perpendicular bow, eased timing and a small tremor |
 | `human_click` | moves, settles 90-210 ms, presses, holds 55-125 ms, releases; `count: 2` double-clicks |
-| `human_type` | with `x`/`y`: aims, clicks, waits for the caret, then types one key at a time |
+| `human_type` | sends one Unicode key event per character with 55-150% jitter, longer pauses at punctuation, and real Enter for newlines |
 | `human_key` | presses one virtual key for about 25 ms |
 
-`human_type` focuses first: the pointer travels to `x`/`y`, clicks, and waits
-until the focused element really is an input (UIA `Edit`/`Document`/
-`TextPattern`, with the I-beam cursor as a fallback) before the first key. Its
-`minDurationMs` (default 2500, config `typingMinDurationMs`) stretches the
-per-key delay, so even a short string takes a human moment instead of landing at
-once. Each key has 55-150% jitter, punctuation gets an extra beat, and a newline
-presses Enter.
+`human_type` accepts `x`/`y`: the pointer visibly travels to that point (about
+520 ms), clicks it, waits until the focused element is really an input (UIA
+Edit/Document/TextPattern, with the I-beam cursor as a fallback), and only then
+types. Typing runs at an even cadence for a target duration: about 1.6 s for
+short text and 5.5 s for longer content (`typingShortMs`, `typingLongMs`,
+`typingShortTextLimit`), so the process is visible from the first key to the
+last instead of appearing at once.
 
 Requests travel as ASCII-escaped JSON lines, so no character depends on a code
 page. The helper process starts on first use, is reused across calls, and is
@@ -96,13 +95,18 @@ restricts the targets to windows the agent actually clicked or typed into.
 
 A window the human tools put the pointer into is remembered even if the plugin
 reloaded mid-turn and lost the baseline, so a touched window is still minimized
-at turn end. `live_focus_status` reports `turnStarts`, `turnEnds` and the last
-cleanup counters, so the wiring is observable.
+at turn end. `live_focus_status` reports `turnStarts` and `turnEnds` so the
+event wiring is observable.
+
+After putting the windows away, the plugin brings the DeepSeek Harness window
+back to the front (`returnToHarness`), so the turn ends where the person was
+looking.
 
 ## Status endpoint
 
 `GET /api/live-focus/active` returns the live snapshot: the reported
-conversation, its report time, the allow/deny counters and the last cleanup.
+conversation, its report time, and the allowed/denied counters. This is the
+quickest way to check that the client half is reporting.
 
 ## Known limitations
 
@@ -111,8 +115,8 @@ conversation, its report time, the allow/deny counters and the last cleanup.
 - The route has no DSH access check of its own. It requires the
   `x-live-focus: 1` header on POST, which turns a cross-origin request into a
   preflighted one and keeps ordinary web pages from writing it.
-- A blank or new session renders no conversation, so no report arrives and the
-  fallback decides.
+- A blank or new session renders no conversation, so no report arrives and
+  `unknownActive` decides.
 - Denials are model-facing text, not an interactive prompt.
 - The Host half needs the tool registry; the client half is only active in the
   Web surface (it is inert on other surfaces).

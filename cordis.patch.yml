@@ -9,5 +9,8 @@
         unknownActive: allow
         typingCharsPerSecond: 7.5
         typingMinDurationMs: 2500
+        typingShortMs: 1600
+        typingLongMs: 5500
         cleanupAfterTurn: minimize
         cleanupOnlyTouched: false
+        returnToHarness: true

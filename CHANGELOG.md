@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0
+
+- Typing is now an even cadence, not a jittered one: short text takes about
+  1.6 s and long content about 5.5 s (`typingShortMs`, `typingLongMs`,
+  `typingShortTextLimit`), so the process is visible from the first key to the last.
+- `human_type` always aims first: the pointer visibly travels to the field
+  (default 520 ms), clicks it, waits for the caret, then types.
+- Turn cleanup ends on the Harness: after minimizing or closing what the
+  conversation used, the plugin brings the DSH window back to the front
+  (`returnToHarness`, default on).
+
 ## 0.4.0
 
 - `human_type` now focuses first: pass `x`/`y` and the pointer travels to the
