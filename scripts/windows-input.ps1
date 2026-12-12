@@ -10,6 +10,7 @@
 #   {"id":8,"cmd":"minimize","hwnd":123456}
 #   {"id":9,"cmd":"close","hwnd":123456}
 #   {"id":10,"cmd":"foreground"}
+#   {"id":11,"cmd":"focustype","x":800,"y":400,"text":"hi","minMs":2500}
 # Text travels as plain JSON strings; nothing is pasted through the clipboard.
 
 $ErrorActionPreference = 'Stop'
@@ -37,6 +38,36 @@ public static class HumanInput
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int command);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref CURSORINFO info);
+    [DllImport("user32.dll")] public static extern IntPtr LoadCursor(IntPtr instance, IntPtr name);
+
+    [StructLayout(LayoutKind.Sequential)] public struct CURSORINFO { public int cbSize; public int flags; public IntPtr hCursor; public POINT ptScreenPos; }
+
+    public static string CursorKind()
+    {
+        CURSORINFO info = new CURSORINFO();
+        info.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+        if (!GetCursorInfo(ref info)) return "unknown";
+        IntPtr ibeam = LoadCursor(IntPtr.Zero, (IntPtr)32513);
+        IntPtr arrow = LoadCursor(IntPtr.Zero, (IntPtr)32512);
+        IntPtr hand = LoadCursor(IntPtr.Zero, (IntPtr)32649);
+        IntPtr cross = LoadCursor(IntPtr.Zero, (IntPtr)32515);
+        IntPtr wait = LoadCursor(IntPtr.Zero, (IntPtr)32514);
+        if (info.hCursor == ibeam) return "ibeam";
+        if (info.hCursor == arrow) return "arrow";
+        if (info.hCursor == hand) return "hand";
+        if (info.hCursor == cross) return "cross";
+        if (info.hCursor == wait) return "wait";
+        return "other";
+    }
+
+    public static long CursorHandle()
+    {
+        CURSORINFO info = new CURSORINFO();
+        info.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+        if (!GetCursorInfo(ref info)) return 0;
+        return info.hCursor.ToInt64();
+    }
 
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr extra);
 
@@ -136,6 +167,29 @@ public static class HumanInput
 }
 '@
 
+try {
+  Add-Type -AssemblyName UIAutomationClient
+  Add-Type -AssemblyName UIAutomationTypes
+  Add-Type -AssemblyName WindowsBase
+} catch {
+  # UIA is optional: the focus wait then falls back to the cursor shape
+}
+
+function Test-FocusIsInput {
+  try {
+    if (-not ([System.Management.Automation.PSTypeName]'System.Windows.Automation.AutomationElement').Type) { return $false }
+    $element = [System.Windows.Automation.AutomationElement]::FocusedElement
+    if ($null -eq $element) { return $false }
+    $type = $element.Current.ControlType.ProgrammaticName
+    if ($type -eq 'ControlType.Edit' -or $type -eq 'ControlType.Document') { return $true }
+    $pattern = $null
+    if ($element.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) { return $true }
+    return $false
+  } catch {
+    return $false
+  }
+}
+
 function Get-Cursor {
   $p = New-Object HumanInput+POINT
   [void][HumanInput]::GetCursorPos([ref]$p)
@@ -203,9 +257,15 @@ function Invoke-HumanClick([int]$x, [int]$y, [string]$button = 'left', [int]$ms 
   }
 }
 
-function Invoke-HumanType([string]$text, [double]$cps = 7.5) {
+function Invoke-HumanType([string]$text, [double]$cps = 7.5, [int]$minMs = 0) {
   if ($cps -le 0) { $cps = 7.5 }
+  $length = [Math]::Max(1, $text.Length)
   $base = 1000.0 / $cps
+  # a short string must still take a human moment, never a single instant
+  if ($minMs -gt 0) {
+    $floor = [double]$minMs / $length
+    if ($floor -gt $base) { $base = $floor }
+  }
   $rnd = New-Object System.Random
   # , . ; : ! ? and the full-width equivalents - ASCII codes keep this file encoding-safe
   $punctuation = @(0x2C, 0x2E, 0x3B, 0x3A, 0x21, 0x3F, 0xFF0C, 0xFF0E, 0xFF1B, 0xFF1A, 0xFF01, 0xFF1F)
@@ -225,6 +285,22 @@ function Invoke-HumanType([string]$text, [double]$cps = 7.5) {
     elseif ($ch -eq ' ') { $extra = 25 + $rnd.Next(0, 70) }
     Start-Sleep -Milliseconds ([int]($delay + $extra))
   }
+}
+
+function Invoke-HumanFocusType([int]$x, [int]$y, [string]$text, [double]$cps = 7.5, [int]$minMs = 2500, [int]$waitMs = 1500) {
+  Invoke-HumanClick $x $y 'left' 420 1
+  # a person waits for the caret to appear before the first key: the focused
+  # element must be an input, or the pointer must show the I-beam
+  $deadline = [DateTime]::UtcNow.AddMilliseconds($waitMs)
+  $ready = Test-FocusIsInput
+  while (-not $ready -and [HumanInput]::CursorKind() -ne 'ibeam' -and [DateTime]::UtcNow -lt $deadline) {
+    Start-Sleep -Milliseconds 60
+    $ready = Test-FocusIsInput
+  }
+  Start-Sleep -Milliseconds (120 + (New-Object System.Random).Next(0, 120))
+  Invoke-HumanType $text $cps $minMs
+  if ($ready) { return 'input' }
+  return 'unconfirmed'
 }
 
 function Write-Line($obj) {
@@ -280,6 +356,8 @@ while ($true) {
       'key' { $vk = [int]$req.vk; [HumanInput]::VirtualKey([uint16]$vk, $false); Start-Sleep -Milliseconds 25; [HumanInput]::VirtualKey([uint16]$vk, $true); Write-Line @{ id = $id; ok = $true } }
       'windows' { Write-Line @{ id = $id; ok = $true; windows = (Get-WindowList) } }
       'foreground' { Write-Line @{ id = $id; ok = $true; window = (Convert-Window ([HumanInput]::Foreground())) } }
+      'cursor' { Write-Line @{ id = $id; ok = $true; kind = [HumanInput]::CursorKind(); hcursor = [HumanInput]::CursorHandle() } }
+      'focustype' { $kind = Invoke-HumanFocusType ([int]$req.x) ([int]$req.y) (Get-Str $req.text '') (Get-Num $req.cps 7.5) ([int](Get-Num $req.minMs 2500)) ([int](Get-Num $req.waitMs 1500)); Write-Line @{ id = $id; ok = $true; cursor = $kind } }
       'minimize' { $done = [HumanInput]::Minimize([long]$req.hwnd); Write-Line @{ id = $id; ok = $true; done = [bool]$done } }
       'close' { $done = [HumanInput]::Close([long]$req.hwnd); Write-Line @{ id = $id; ok = $true; done = [bool]$done } }
       default { Write-Line @{ id = $id; ok = $false; error = "unknown cmd: $($req.cmd)" } }
