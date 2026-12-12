@@ -34,7 +34,20 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (!sessionId) return undefined
         report(sessionId)
-        return () => { report('') }
+        // A Host reload forgets the report; a slow heartbeat restores it without
+        // waiting for a session switch.
+        const timer = setInterval(() => { report(sessionId) }, 20000)
+        const onVisible = () => {
+          if (typeof document === 'undefined' || document.visibilityState === 'visible') report(sessionId)
+        }
+        if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
+        if (typeof window !== 'undefined') window.addEventListener('focus', onVisible)
+        return () => {
+          clearInterval(timer)
+          if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
+          if (typeof window !== 'undefined') window.removeEventListener('focus', onVisible)
+          report('')
+        }
       }, [sessionId])
       return null
     }

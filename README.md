@@ -70,6 +70,51 @@ dsh plugin --profile desktop add /绝对路径/dsh-live-focus
 
 ---
 
+## 像人一样操作（0.2.0）
+
+闸门只管「谁能动手」，这一层管「动得像不像人」：不用后台消息、不走剪贴板粘贴，
+真的移动指针、真的逐键输入。
+
+| 工具 | 它做什么 |
+|---|---|
+| `human_position` | 读指针当前的物理像素坐标 |
+| `human_move` | 沿三次贝塞尔曲线移过去：带弧度、每步一点抖动、缓入缓出，默认 450ms |
+| `human_click` | 移到位 → 停 90~210ms（像在确认落点）→ 按下 → 停 55~125ms → 松开；`count: 2` 是自然的双击 |
+| `human_type` | 一个字符一次 Unicode 按键：每键 55%~150% 随机间隔，标点后再多停 120~330ms，换行真的按回车 |
+| `human_key` | 按一个虚拟键（13 回车 / 9 Tab / 27 Esc），按住约 25ms |
+
+浏览器里推荐这样串：取到元素坐标 → `human_move` 划过去 → `human_click` 点下去 →
+输入用 `human_type` 逐字敲 → `human_key 13` 提交。人看到的是指针划过去、字一个个出现。
+
+实现上是一个常驻的 Windows PowerShell 子进程（`scripts/windows-input.ps1`，SendInput），
+文本按 ASCII 转义传过去，避免编码问题；不经过剪贴板，也不写系统输入历史。
+
+它和闸门共用同一条规则：`human_*` 也在 `toolPrefixes` 里，非当前对话一样被拒绝。
+
+---
+
+## 回合结束后收尾（0.3.0）
+
+每一轮开始时先记下当时开着哪些窗口；这轮结束（`turn/end`）时，对两类窗口做收尾：
+**这一轮新出现的窗口**，以及**这一轮指针真正点过/输入过的窗口**。
+
+| `cleanupAfterTurn` | 行为 |
+|---|---|
+| `minimize`（默认） | 全部最小化，桌面立刻干净，但东西还在 |
+| `close` | **这一轮才出现**的窗口直接关闭（`WM_CLOSE`，应用仍可弹保存对话框）；回合前就存在的窗口只最小化，绝不关闭 |
+| `off` | 什么都不做 |
+
+三条边界：
+
+- **只对你当前打开的那个对话生效**：后台对话、子代理、定时任务跑完不动你的桌面。
+- **不碰**：DSH 自己的窗口、任务栏/桌面等外壳窗口、没有标题的辅助窗口；一轮最多处理 12 个。
+- 你在回合里**自己**开的窗口也会被算作“新出现”的窗口。介意的话设 `cleanupOnlyTouched: true`，
+  就只处理 agent 真正点过/输入过的窗口。
+
+也可以让 agent 手动触发一次：`human_cleanup_windows`。
+
+---
+
 ## 配置
 
 用户 profile 的 `cordis.patch.yml`：
@@ -79,17 +124,23 @@ dsh plugin --profile desktop add /绝对路径/dsh-live-focus
   name: dsh-live-focus
   config:
     enabled: true
-    toolPrefixes: ["mcp__wincu__"]
+    toolPrefixes: ["mcp__wincu__", "human_"]
     unknownActive: allow
+    typingCharsPerSecond: 7.5
+    cleanupAfterTurn: minimize
+    cleanupOnlyTouched: false
 ```
 
 | 键 | 默认 | 含义 |
 |---|---|---|
 | `enabled` | `true` | 关掉闸门但保留安装 |
-| `toolPrefixes` | `["mcp__wincu__"]` | 哪些工具名算「桌面操作」 |
+| `toolPrefixes` | `["mcp__wincu__", "human_"]` | 哪些工具名算「桌面操作」 |
 | `unknownActive` | `"allow"` | 还没上报时的态度：`allow` / `deny` |
 | `activeTtlMs` | `0` | 上报多久后失效（毫秒），`0` 表示一直有效 |
 | `allowChildSessions` | `false` | 是否放行活动对话的子代理 |
+| `typingCharsPerSecond` | `7.5` | `human_type` 的默认打字速度 |
+| `cleanupAfterTurn` | `"minimize"` | 回合结束怎么处理这一轮用过的窗口：`minimize` / `close` / `off` |
+| `cleanupOnlyTouched` | `false` | 只处理 agent 真正点过/输入过的窗口，忽略其他新出现的窗口 |
 
 `config` 是**整体替换**，不是深合并——只写你要改的键会把其余键恢复默认，所以把要用的都列上。
 

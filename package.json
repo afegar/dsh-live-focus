@@ -1,12 +1,13 @@
 {
   "name": "dsh-live-focus",
-  "version": "0.1.0",
-  "description": "Only the conversation the person is looking at may drive the desktop. A gate for Windows computer use.",
+  "version": "0.3.0",
+  "description": "Only the conversation on screen may drive the desktop, it drives it like a person, and it puts its windows away when the turn ends.",
   "type": "module",
   "main": "index.js",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./human-input": "./human-input.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
@@ -14,8 +15,11 @@
   "files": [
     "index.js",
     "shared.js",
+    "human-input.js",
     "client.js",
     "cordis.patch.yml",
+    "scripts",
+    "CHANGELOG.md",
     "locale/*.json",
     "docs",
     "icon.svg",

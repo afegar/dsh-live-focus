@@ -7,9 +7,27 @@
  */
 
 import { STATUS_PATH, REPORT_HEADER } from './shared.js'
+import { HumanInput } from './human-input.js'
 
 /** Desktop-control tool families that need the person's eyes on the conversation. */
-const DEFAULT_PREFIXES = ['mcp__wincu__']
+const DEFAULT_PREFIXES = ['mcp__wincu__', 'human_']
+
+/** Shell and helper windows that must never be minimized or closed by a turn cleanup. */
+const SKIP_CLASSES = new Set([
+  'Shell_TrayWnd',
+  'Progman',
+  'WorkerW',
+  'ForegroundStaging',
+  'ThumbnailDeviceHelperWnd',
+  'DummyDWMListenerWindow',
+  'EdgeUiInputTopWndClass',
+  'Windows.UI.Core.CoreWindow',
+  'Windows.UI.Composition.DesktopWindowContentBridge',
+  'PseudoConsoleWindow',
+])
+
+/** Most windows one turn cleanup will touch. */
+const CLEANUP_LIMIT = 12
 
 /** How long an unrefreshed report stays trusted; 0 keeps it until replaced. */
 const DEFAULT_TTL_MS = 0
@@ -35,6 +53,7 @@ export function apply(ctx, config = {}) {
     : DEFAULT_PREFIXES
   const unknownActive = config.unknownActive === 'deny' ? 'deny' : 'allow'
   const ttlMs = Number.isFinite(config.activeTtlMs) ? Math.max(0, config.activeTtlMs) : DEFAULT_TTL_MS
+  const fallbackActive = config.fallbackActive === 'off' ? 'off' : 'last-turn'
 
   const state = {
     sessionId: '',
@@ -43,6 +62,8 @@ export function apply(ctx, config = {}) {
     denied: 0,
     lastDeniedSession: '',
     lastSeq: 0,
+    lastCleanup: null,
+    lastTurnSession: '',
   }
 
   const log = (...args) => {
@@ -69,9 +90,11 @@ export function apply(ctx, config = {}) {
 
   /** The conversation that may act now, or '' when nothing trustworthy is reported. */
   const activeNow = () => {
-    if (!state.sessionId) return ''
-    if (ttlMs > 0 && Date.now() - state.reportedAt > ttlMs) return ''
-    return state.sessionId
+    if (state.sessionId && !(ttlMs > 0 && Date.now() - state.reportedAt > ttlMs)) return state.sessionId
+    // A Host reload forgets the client report; the last conversation that started
+    // a turn is the closest honest guess while the page reconnects.
+    if (fallbackActive === 'last-turn' && state.lastTurnSession) return state.lastTurnSession
+    return ''
   }
 
   const snapshot = () => ({
@@ -84,6 +107,8 @@ export function apply(ctx, config = {}) {
     lastDeniedSession: state.lastDeniedSession,
     toolPrefixes: prefixes,
     unknownActive,
+    lastCleanup: state.lastCleanup,
+    lastTurnSession: state.lastTurnSession,
   })
 
   const report = (sessionId, seq) => {
@@ -143,8 +168,11 @@ export function apply(ctx, config = {}) {
           allowed: { type: 'number' },
           denied: { type: 'number' },
           unknownActive: { type: 'string' },
+          lastCleanupAt: { type: 'number' },
+          lastCleanupMinimized: { type: 'number' },
+          lastCleanupClosed: { type: 'number' },
         },
-        required: ['enabled', 'activeSessionId', 'reportedAt', 'allowed', 'denied', 'unknownActive'],
+        required: ['enabled', 'activeSessionId', 'reportedAt', 'allowed', 'denied', 'unknownActive', 'lastCleanupAt', 'lastCleanupMinimized', 'lastCleanupClosed'],
         additionalProperties: false,
       },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
@@ -158,9 +186,294 @@ export function apply(ctx, config = {}) {
         allowed: current.allowed,
         denied: current.denied,
         unknownActive: current.unknownActive,
+        lastCleanupAt: current.lastCleanup?.at ?? 0,
+        lastCleanupMinimized: current.lastCleanup?.minimized ?? 0,
+        lastCleanupClosed: current.lastCleanup?.closed ?? 0,
       }
     },
   }))
+
+  const human = process.platform === 'win32' ? new HumanInput(config.humanInput ?? {}) : null
+  const typingCps = Number.isFinite(config.typingCharsPerSecond) && config.typingCharsPerSecond > 0
+    ? config.typingCharsPerSecond
+    : 7.5
+
+  if (human) {
+    ctx.effect(() => () => human.dispose())
+
+    const renderValue = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
+
+    ctx.effect(() => ctx.tools.register({
+      name: 'human_position',
+      description: 'Read the real pointer position in physical screen pixels.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      output: {
+        schema: {
+          type: 'object',
+          properties: { x: { type: 'number' }, y: { type: 'number' } },
+          required: ['x', 'y'],
+          additionalProperties: false,
+        },
+        render: renderValue,
+      },
+      execute: async () => {
+        const point = await human.position()
+        return { x: Number(point.x) || 0, y: Number(point.y) || 0 }
+      },
+    }))
+
+    ctx.effect(() => ctx.tools.register({
+      name: 'human_move',
+      description: 'Move the real pointer to a physical screen coordinate along a curved, human-looking path. Use it before a click when the person should see the pointer travel.',
+      parameters: {
+        type: 'object',
+        properties: {
+          x: { type: 'number', description: 'Physical screen x.' },
+          y: { type: 'number', description: 'Physical screen y.' },
+          ms: { type: 'number', description: 'Path duration in milliseconds; around 350-700 reads as relaxed.' },
+        },
+        required: ['x', 'y'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: { x: { type: 'number' }, y: { type: 'number' } },
+          required: ['x', 'y'],
+          additionalProperties: false,
+        },
+        render: renderValue,
+      },
+      execute: async (args) => {
+        await human.move(args.x, args.y, Number.isFinite(args.ms) ? args.ms : 450)
+        void noteUsedWindow()
+        return { x: Math.round(args.x), y: Math.round(args.y) }
+      },
+    }))
+
+    ctx.effect(() => ctx.tools.register({
+      name: 'human_click',
+      description: 'Click a physical screen coordinate the way a person does: the pointer bows to the target, settles, then presses and releases. Use it to click a real browser window so the person can watch the pointer move and the page react.',
+      parameters: {
+        type: 'object',
+        properties: {
+          x: { type: 'number', description: 'Physical screen x.' },
+          y: { type: 'number', description: 'Physical screen y.' },
+          button: { type: 'string', enum: ['left', 'right', 'middle'] },
+          count: { type: 'number', description: 'Clicks in the same spot; 2 produces a natural double-click.' },
+          ms: { type: 'number', description: 'Pointer travel time in milliseconds.' },
+        },
+        required: ['x', 'y'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: { x: { type: 'number' }, y: { type: 'number' }, button: { type: 'string' }, count: { type: 'number' } },
+          required: ['x', 'y', 'button', 'count'],
+          additionalProperties: false,
+        },
+        render: renderValue,
+      },
+      execute: async (args) => {
+        const button = args.button === 'right' || args.button === 'middle' ? args.button : 'left'
+        const count = Number.isFinite(args.count) && args.count > 0 ? Math.min(3, Math.round(args.count)) : 1
+        await human.click(args.x, args.y, { button, count, ms: args.ms })
+        void noteUsedWindow()
+        return { x: Math.round(args.x), y: Math.round(args.y), button, count }
+      },
+    }))
+
+    ctx.effect(() => ctx.tools.register({
+      name: 'human_type',
+      description: 'Type text as individual key events with a human rhythm: variable per-key delay, a beat at punctuation, nothing pasted through the clipboard. Use it when the person should see text appear character by character in a real window.',
+      parameters: {
+        type: 'object',
+        properties: {
+          text: { type: 'string', description: 'Text to type. Newlines press Enter.' },
+          cps: { type: 'number', description: 'Average characters per second; 6-9 reads as a normal typist.' },
+        },
+        required: ['text'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: { typed: { type: 'number' }, cps: { type: 'number' } },
+          required: ['typed', 'cps'],
+          additionalProperties: false,
+        },
+        render: renderValue,
+      },
+      execute: async (args) => {
+        const cps = Number.isFinite(args.cps) && args.cps > 0 ? args.cps : typingCps
+        const text = typeof args.text === 'string' ? args.text : ''
+        await human.type(text, cps)
+        void noteUsedWindow()
+        return { typed: text.length, cps }
+      },
+    }))
+
+    ctx.effect(() => ctx.tools.register({
+      name: 'human_key',
+      description: 'Press one virtual key by code (13 Enter, 9 Tab, 27 Escape, 8 Backspace) with a short press. Use it to confirm a field after human_type.',
+      parameters: {
+        type: 'object',
+        properties: { vk: { type: 'number', description: 'Windows virtual-key code.' } },
+        required: ['vk'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: { vk: { type: 'number' } },
+          required: ['vk'],
+          additionalProperties: false,
+        },
+        render: renderValue,
+      },
+      execute: async (args) => {
+        await human.key(Math.round(args.vk))
+        void noteUsedWindow()
+        return { vk: Math.round(args.vk) }
+      },
+    }))
+  }
+
+  // ---- turn cleanup: put away what this conversation used when its turn ends ----
+
+  const cleanupAfterTurn = ['minimize', 'close', 'off'].includes(config.cleanupAfterTurn)
+    ? config.cleanupAfterTurn
+    : 'minimize'
+  const cleanupOnlyTouched = config.cleanupOnlyTouched === true
+  const turns = new Map()
+
+  /** Snapshot the windows that exist when a turn starts. */
+  const captureTurnBaseline = async (sessionId) => {
+    if (!human) return
+    try {
+      const list = await human.windows()
+      turns.set(sessionId, {
+        baseline: new Set(list.map((w) => Number(w.hwnd))),
+        used: new Set(),
+        startedAt: Date.now(),
+      })
+    } catch {
+      /* a missing helper means no desktop work to clean up */
+    }
+  }
+
+  /** Remember the window this conversation just put the pointer into. */
+  const noteUsedWindow = async () => {
+    if (!human) return
+    const sessionId = activeNow()
+    if (!sessionId) return
+    const entry = turns.get(sessionId)
+    if (!entry) return
+    try {
+      const foreground = await human.foreground()
+      if (!foreground) return
+      const hwnd = Number(foreground.hwnd)
+      if (Number.isFinite(hwnd) && hwnd > 0) entry.used.add(hwnd)
+    } catch {
+      /* window identity is best effort */
+    }
+  }
+
+  /**
+   * Minimize (or close) the windows this turn opened or touched.
+   * Windows that existed before the turn are only minimized, never closed.
+   */
+  const cleanUpTurn = async (sessionId) => {
+    const entry = turns.get(sessionId)
+    turns.delete(sessionId)
+    if (!human || cleanupAfterTurn === 'off') return { minimized: 0, closed: 0 }
+    try {
+      const list = await human.windows()
+      const hostPid = process.pid
+      const plan = new Map()
+      for (const window of list) {
+        const hwnd = Number(window.hwnd)
+        if (!Number.isFinite(hwnd) || hwnd <= 0) continue
+        if (!window.visible || window.minimized) continue
+        if (Number(window.pid) === hostPid) continue
+        if (SKIP_CLASSES.has(String(window.cls || ''))) continue
+        if (!String(window.title || '').trim()) continue
+        const used = entry?.used?.has(hwnd) === true
+        const opened = entry ? !entry.baseline.has(hwnd) : false
+        if (!used && !opened) continue
+        if (cleanupOnlyTouched && !used) continue
+        const action = opened && cleanupAfterTurn === 'close' ? 'close' : 'minimize'
+        plan.set(hwnd, action)
+      }
+      let minimized = 0
+      let closed = 0
+      let index = 0
+      for (const [hwnd, action] of plan) {
+        if (index >= CLEANUP_LIMIT) break
+        index += 1
+        try {
+          if (action === 'close') {
+            await human.close(hwnd)
+            closed += 1
+          } else {
+            await human.minimize(hwnd)
+            minimized += 1
+          }
+        } catch {
+          /* one stubborn window must not stop the rest */
+        }
+      }
+      state.lastCleanup = {
+        at: Date.now(),
+        session: sessionId,
+        candidates: plan.size,
+        minimized,
+        closed,
+      }
+      return { minimized, closed }
+    } catch {
+      return { minimized: 0, closed: 0 }
+    }
+  }
+
+  if (human) {
+    ctx.effect(() => ctx.tools.register({
+      name: 'human_cleanup_windows',
+      description: 'Put away what this conversation used: minimize the windows this turn opened or touched, and optionally close the ones it opened when the person says they are no longer needed.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      output: {
+        schema: {
+          type: 'object',
+          properties: { minimized: { type: 'number' }, closed: { type: 'number' } },
+          required: ['minimized', 'closed'],
+          additionalProperties: false,
+        },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      },
+      execute: async () => cleanUpTurn(activeNow()),
+    }))
+
+    ctx.on('session/event', (session, event) => {
+      try {
+        const type = event?.type
+        if (type !== 'turn/start' && type !== 'turn/end') return
+        const sessionId = session?.id
+        if (!sessionId) return
+        if (type === 'turn/start') {
+          state.lastTurnSession = sessionId
+        }
+        if (sessionId !== activeNow()) return
+        if (type === 'turn/start') {
+          void captureTurnBaseline(sessionId)
+          return
+        }
+        void cleanUpTurn(sessionId)
+      } catch {
+        /* cleanup never disturbs the session event pipeline */
+      }
+    })
+  }
 
   ctx.inject(['webServer'], (web) => {
     web.effect(function* () {
