@@ -1,0 +1,35 @@
+{
+  "name": "dsh-live-focus",
+  "version": "0.1.0",
+  "description": "Only the conversation the person is looking at may drive the desktop. A gate for Windows computer use.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "shared.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
+    }
+  },
+  "keywords": ["deepseek-harness", "dsh", "dsh-plugin", "computer-use", "windows"],
+  "license": "MIT"
+}

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Live focus">
+  <rect x="4" y="10" width="56" height="36" rx="5" fill="#12202e" stroke="#3aa0ff" stroke-width="3"/>
+  <rect x="9" y="15" width="46" height="26" rx="2" fill="#0a1620"/>
+  <circle cx="32" cy="28" r="7" fill="none" stroke="#3aa0ff" stroke-width="2.5"/>
+  <circle cx="32" cy="28" r="2.6" fill="#7fd1ff"/>
+  <path d="M11 46 L53 46" stroke="#3aa0ff" stroke-width="3" stroke-linecap="round"/>
+  <path d="M26 46 L26 54 L38 54 L38 46" fill="none" stroke="#3aa0ff" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M19 54 L45 54" stroke="#3aa0ff" stroke-width="3" stroke-linecap="round"/>
+</svg>

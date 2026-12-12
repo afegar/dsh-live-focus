@@ -1,0 +1,8 @@
+- insert:
+    - id: live-focus
+      name: dsh-live-focus
+      config:
+        enabled: true
+        toolPrefixes:
+          - mcp__wincu__
+        unknownActive: allow
