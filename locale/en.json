@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Live focus",
+    "description": "Only the conversation on screen may drive the desktop; every other conversation is refused.",
+    "detail": "docs/DETAIL.md"
+  }
+}
