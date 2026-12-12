@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "当前对话独占桌面",
+    "description": "只有屏幕上打开的那个对话可以操作桌面，其他对话的桌面操作一律被拒绝。",
+    "detail": "docs/DETAIL.md"
+  }
+}
