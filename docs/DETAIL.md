@@ -55,15 +55,19 @@ The bundle also owns a persistent Windows PowerShell helper
 (`scripts/windows-input.ps1`) that performs real pointer and keyboard input
 through `SendInput`. It never uses background window messages or the clipboard.
 
-| Tool | Effect |
-| --- | --- |
-| `human_position` | reads the pointer position in physical screen pixels |
-| `human_move` | follows a cubic Bezier path with a perpendicular bow, eased timing and a small tremor |
-| `human_click` | moves, settles 90-210 ms, presses, holds 55-125 ms, releases; `count: 2` double-clicks |
-| `human_type` | sends one Unicode key event per character with 55-150% jitter, longer pauses at punctuation, and real Enter for newlines |
-| `human_key` | presses one virtual key for about 25 ms |
+Everything ships as two tools: `human_action` and `human_cleanup_windows`.
 
-`human_type` accepts `x`/`y`: the pointer visibly travels to that point (about
+| `action` | Effect |
+| --- | --- |
+| `position` | reads the pointer position in physical screen pixels |
+| `move` | follows a cubic Bezier path with a perpendicular bow, eased timing and a small tremor |
+| `click` | moves, settles 90-210 ms, presses, holds 55-125 ms, releases; `count: 2` double-clicks |
+| `type` | one Unicode key event per character at an even cadence, real Enter for newlines |
+| `key` | presses one virtual key for about 25 ms |
+| `goto` | selects the address bar, types a URL visibly, presses Enter, waits and returns the landed title |
+| `status` | reports the active conversation and the allow/deny counters |
+
+`action:"type"` accepts `x`/`y`: the pointer visibly travels to that point (about
 520 ms), clicks it, waits until the focused element is really an input (UIA
 Edit/Document/TextPattern, with the I-beam cursor as a fallback), and only then
 types. Typing runs at an even cadence for a target duration: about 1.6 s for
@@ -95,7 +99,7 @@ restricts the targets to windows the agent actually clicked or typed into.
 
 A window the human tools put the pointer into is remembered even if the plugin
 reloaded mid-turn and lost the baseline, so a touched window is still minimized
-at turn end. `live_focus_status` reports `turnStarts` and `turnEnds` so the
+at turn end. `human_action {action:"status"}` reports `turnStarts` and `turnEnds` so the
 event wiring is observable.
 
 After putting the windows away, the plugin brings the DeepSeek Harness window

@@ -70,28 +70,34 @@ dsh plugin --profile desktop add /绝对路径/dsh-live-focus
 
 ---
 
-## 像人一样操作（0.2.0）
+## 像人一样操作（0.6.0：两个工具）
 
 闸门只管「谁能动手」，这一层管「动得像不像人」：不用后台消息、不走剪贴板粘贴，
 真的移动指针、真的逐键输入。
 
-| 工具 | 它做什么 |
-|---|---|
-| `human_position` | 读指针当前的物理像素坐标 |
-| `human_move` | 沿三次贝塞尔曲线移过去：带弧度、每步一点抖动、缓入缓出，默认 450ms |
-| `human_click` | 移到位 → 停 90~210ms（像在确认落点）→ 按下 → 停 55~125ms → 松开；`count: 2` 是自然的双击 |
-| `human_type` | 一个字符一次 Unicode 按键：每键 55%~150% 随机间隔，标点后再多停 120~330ms，换行真的按回车 |
-| `human_key` | 按一个虚拟键（13 回车 / 9 Tab / 27 Esc），按住约 25ms |
+**全部功能收在一个工具里**，用 `action` 选：
 
-**先聚焦再输入**：`human_type` 传 `x`/`y` 时，指针先**用约 520ms 肉眼可见地划到输入框**、点一下、
+| `action` | 它做什么 |
+|---|---|
+| `position` | 读指针当前的物理像素坐标 |
+| `move` | 沿三次贝塞尔曲线移过去：带弧度、每步一点抖动、缓入缓出，默认 450ms |
+| `click` | 移到位 → 停 90~210ms → 按下 → 停 55~125ms → 松开；`count: 2` 是自然双击 |
+| `type` | 带 `x`/`y`：先移过去、点进输入框、等输入态，再匀速逐字输入 |
+| `key` | 按一个虚拟键（13 回车 / 9 Tab / 27 Esc），按住约 25ms |
+| `goto` | 点地址栏 → 全选原有内容 → 输入网址 → 回车 → 等待 → 回报落地页标题（0.6.1 新增，堵住“只在地址栏打字却没进站”的缺口） |
+| `status` | 返回当前活动对话与放行/拒绝计数（原 `live_focus_status`） |
+
+第二个工具只有收尾：`human_cleanup_windows`。
+
+**先聚焦再输入**：`human_action {action:"type", x, y, text}` 时，指针先**用约 520ms 肉眼可见地划到输入框**、点一下、
 **等焦点真的落在输入控件上**（UIA 的 Edit/Document/TextPattern；拿不到就用 I 形光标兜底），
 才开始敲第一个键。
 
 **匀速，而且看得见过程**：短文本约 **1.6 秒**、长内容约 **5.5 秒**（`typingShortMs` / `typingLongMs`，
 分界 `typingShortTextLimit`，默认 24 字符），每个键的间隔固定，不再忽快忽慢。
 
-浏览器里推荐这样串：取到元素坐标 → `human_type {x, y, text}` 一步完成聚焦与输入 →
-`human_key 13` 提交。人看到的是指针划过去、输入框亮起来、字一个个出现。
+浏览器里推荐这样串：取到元素坐标 → `human_action {action:"type", x, y, text}` 一步完成聚焦与输入 →
+`human_action {action:"key", vk:13}` 提交。人看到的是指针划过去、输入框亮起来、字一个个出现。
 
 实现上是一个常驻的 Windows PowerShell 子进程（`scripts/windows-input.ps1`，SendInput），
 文本按 ASCII 转义传过去，避免编码问题；不经过剪贴板，也不写系统输入历史。
@@ -169,7 +175,7 @@ dsh plugin --profile desktop add /绝对路径/dsh-live-focus
 
 两种方式：
 
-- 工具：让 agent 调 `live_focus_status`，返回当前活动会话与放行/拒绝计数。
+- 工具：让 agent 调 `human_action {action:"status"}`，返回当前活动会话与放行/拒绝计数。
 - 路由：`GET /api/live-focus/active`
 
 ```json

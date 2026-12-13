@@ -158,49 +158,6 @@ export function apply(ctx, config = {}) {
     return { reason: `${DENY_REASON}（当前活动对话尾号 ${active.slice(-6)}）` }
   }))
 
-  ctx.effect(() => ctx.tools.register({
-    name: 'live_focus_status',
-    description: 'Report which conversation may currently drive the desktop, plus the allow and deny counters.',
-    parameters: { type: 'object', properties: {}, additionalProperties: false },
-    output: {
-      schema: {
-        type: 'object',
-        properties: {
-          enabled: { type: 'boolean' },
-          activeSessionId: { type: 'string' },
-          reportedAt: { type: 'number' },
-          allowed: { type: 'number' },
-          denied: { type: 'number' },
-          unknownActive: { type: 'string' },
-          lastCleanupAt: { type: 'number' },
-          lastCleanupMinimized: { type: 'number' },
-          lastCleanupClosed: { type: 'number' },
-          turnStarts: { type: 'number' },
-          turnEnds: { type: 'number' },
-        },
-        required: ['enabled', 'activeSessionId', 'reportedAt', 'allowed', 'denied', 'unknownActive', 'lastCleanupAt', 'lastCleanupMinimized', 'lastCleanupClosed', 'turnStarts', 'turnEnds'],
-        additionalProperties: false,
-      },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
-    execute: async () => {
-      const current = snapshot()
-      return {
-        enabled: current.enabled,
-        activeSessionId: current.activeSessionId,
-        reportedAt: current.reportedAt,
-        allowed: current.allowed,
-        denied: current.denied,
-        unknownActive: current.unknownActive,
-        lastCleanupAt: current.lastCleanup?.at ?? 0,
-        lastCleanupMinimized: current.lastCleanup?.minimized ?? 0,
-        lastCleanupClosed: current.lastCleanup?.closed ?? 0,
-        turnStarts: current.turnStarts ?? 0,
-        turnEnds: current.turnEnds ?? 0,
-      }
-    },
-  }))
-
   const human = process.platform === 'win32' ? new HumanInput(config.humanInput ?? {}) : null
   const typingCps = Number.isFinite(config.typingCharsPerSecond) && config.typingCharsPerSecond > 0
     ? config.typingCharsPerSecond
@@ -227,154 +184,123 @@ export function apply(ctx, config = {}) {
     const renderValue = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
 
     ctx.effect(() => ctx.tools.register({
-      name: 'human_position',
-      description: 'Read the real pointer position in physical screen pixels.',
-      parameters: { type: 'object', properties: {}, additionalProperties: false },
-      output: {
-        schema: {
-          type: 'object',
-          properties: { x: { type: 'number' }, y: { type: 'number' } },
-          required: ['x', 'y'],
-          additionalProperties: false,
-        },
-        render: renderValue,
-      },
-      execute: async () => {
-        const point = await human.position()
-        return { x: Number(point.x) || 0, y: Number(point.y) || 0 }
-      },
-    }))
-
-    ctx.effect(() => ctx.tools.register({
-      name: 'human_move',
-      description: 'Move the real pointer to a physical screen coordinate along a curved, human-looking path. Use it before a click when the person should see the pointer travel.',
+      name: 'human_action',
+      description: 'One desktop action: move, click, type, key, position or status. type aims first (x,y: the pointer travels, clicks, waits for the caret) then types evenly: 1.6 s short, 5.5 s long.',
       parameters: {
         type: 'object',
         properties: {
-          x: { type: 'number', description: 'Physical screen x.' },
-          y: { type: 'number', description: 'Physical screen y.' },
-          ms: { type: 'number', description: 'Path duration in milliseconds; around 350-700 reads as relaxed.' },
-        },
-        required: ['x', 'y'],
-        additionalProperties: false,
-      },
-      output: {
-        schema: {
-          type: 'object',
-          properties: { x: { type: 'number' }, y: { type: 'number' } },
-          required: ['x', 'y'],
-          additionalProperties: false,
-        },
-        render: renderValue,
-      },
-      execute: async (args) => {
-        await human.move(args.x, args.y, Number.isFinite(args.ms) ? args.ms : 450)
-        void noteUsedWindow()
-        return { x: Math.round(args.x), y: Math.round(args.y) }
-      },
-    }))
-
-    ctx.effect(() => ctx.tools.register({
-      name: 'human_click',
-      description: 'Click a physical screen coordinate the way a person does: the pointer bows to the target, settles, then presses and releases. Use it to click a real browser window so the person can watch the pointer move and the page react.',
-      parameters: {
-        type: 'object',
-        properties: {
-          x: { type: 'number', description: 'Physical screen x.' },
-          y: { type: 'number', description: 'Physical screen y.' },
+          action: { type: 'string', enum: ['move', 'click', 'type', 'key', 'goto', 'position', 'status'] },
+          x: { type: 'number' },
+          y: { type: 'number' },
+          text: { type: 'string' },
+          vk: { type: 'number' },
           button: { type: 'string', enum: ['left', 'right', 'middle'] },
-          count: { type: 'number', description: 'Clicks in the same spot; 2 produces a natural double-click.' },
-          ms: { type: 'number', description: 'Pointer travel time in milliseconds.' },
+          count: { type: 'number' },
+          ms: { type: 'number' },
+          cps: { type: 'number' },
+          durationMs: { type: 'number' },
         },
-        required: ['x', 'y'],
+        required: ['action'],
         additionalProperties: false,
       },
       output: {
         schema: {
           type: 'object',
-          properties: { x: { type: 'number' }, y: { type: 'number' }, button: { type: 'string' }, count: { type: 'number' } },
-          required: ['x', 'y', 'button', 'count'],
+          properties: {
+            action: { type: 'string' },
+            ok: { type: 'boolean' },
+            x: { type: 'number' },
+            y: { type: 'number' },
+            typed: { type: 'number' },
+            focused: { type: 'string' },
+            changed: { type: 'boolean' },
+            durationMs: { type: 'number' },
+            activeSessionId: { type: 'string' },
+            allowed: { type: 'number' },
+            denied: { type: 'number' },
+          },
+          required: ['action', 'ok'],
           additionalProperties: false,
         },
         render: renderValue,
       },
       execute: async (args) => {
-        const button = args.button === 'right' || args.button === 'middle' ? args.button : 'left'
-        const count = Number.isFinite(args.count) && args.count > 0 ? Math.min(3, Math.round(args.count)) : 1
-        await human.click(args.x, args.y, { button, count, ms: args.ms })
-        void noteUsedWindow()
-        return { x: Math.round(args.x), y: Math.round(args.y), button, count }
-      },
-    }))
-
-    ctx.effect(() => ctx.tools.register({
-      name: 'human_type',
-      description: 'Type into a field the way a person does: pass x and y and the pointer visibly travels there, clicks the field, waits until the caret is really in an input, then types one key at a time at an even cadence (about 1.6 s for short text, 5.5 s for long). Without x/y it only sends keys to the current focus.',
-      parameters: {
-        type: 'object',
-        properties: {
-          text: { type: 'string', description: 'Text to type. Newlines press Enter.' },
-          cps: { type: 'number', description: 'Average characters per second; 6-9 reads as a normal typist.' },
-          x: { type: 'number', description: 'Physical screen x of the field to focus first.' },
-          y: { type: 'number', description: 'Physical screen y of the field to focus first.' },
-          minDurationMs: { type: 'number', description: 'Stretch the typing so it never finishes faster than this; default 2500.' },
-          durationMs: { type: 'number', description: 'Total typing time; by default about 1.6 s for short text and 5.5 s for long text, at an even cadence.' },
-          waitForInput: { type: 'boolean', description: 'Wait for the caret before the first key; default true when x/y are given.' },
-        },
-        required: ['text'],
-        additionalProperties: false,
-      },
-      output: {
-        schema: {
-          type: 'object',
-          properties: { typed: { type: 'number' }, cps: { type: 'number' }, focused: { type: 'string' }, durationMs: { type: 'number' } },
-          required: ['typed', 'cps', 'focused', 'durationMs'],
-          additionalProperties: false,
-        },
-        render: renderValue,
-      },
-      execute: async (args) => {
-        const cps = Number.isFinite(args.cps) && args.cps > 0 ? args.cps : typingCps
-        const text = typeof args.text === 'string' ? args.text : ''
-        const minMs = Number.isFinite(args.minDurationMs) && args.minDurationMs >= 0 ? args.minDurationMs : typingMinMs
-        const durationMs = Number.isFinite(args.durationMs) && args.durationMs > 0
-          ? args.durationMs
-          : typingDuration(text)
-        let focused = 'unchanged'
-        const hasPoint = Number.isFinite(args.x) && Number.isFinite(args.y)
-        if (hasPoint) {
-          const reply = await human.focusType(args.x, args.y, text, { cps, minMs, durationMs })
-          focused = typeof reply.cursor === 'string' ? reply.cursor : 'unknown'
-        } else {
-          await human.type(text, cps, durationMs)
+        const action = String(args.action || '')
+        if (action === 'position') {
+          const point = await human.position()
+          return { action, ok: true, x: Number(point.x) || 0, y: Number(point.y) || 0 }
         }
-        void noteUsedWindow()
-        return { typed: text.length, cps, focused, durationMs }
-      },
-    }))
-
-    ctx.effect(() => ctx.tools.register({
-      name: 'human_key',
-      description: 'Press one virtual key by code (13 Enter, 9 Tab, 27 Escape, 8 Backspace) with a short press. Use it to confirm a field after human_type.',
-      parameters: {
-        type: 'object',
-        properties: { vk: { type: 'number', description: 'Windows virtual-key code.' } },
-        required: ['vk'],
-        additionalProperties: false,
-      },
-      output: {
-        schema: {
-          type: 'object',
-          properties: { vk: { type: 'number' } },
-          required: ['vk'],
-          additionalProperties: false,
-        },
-        render: renderValue,
-      },
-      execute: async (args) => {
-        await human.key(Math.round(args.vk))
-        void noteUsedWindow()
-        return { vk: Math.round(args.vk) }
+        if (action === 'status') {
+          const current = snapshot()
+          return {
+            action,
+            ok: true,
+            activeSessionId: current.activeSessionId,
+            allowed: current.allowed,
+            denied: current.denied,
+          }
+        }
+        if (action === 'move' || action === 'click') {
+          if (!Number.isFinite(args.x) || !Number.isFinite(args.y)) {
+            throw new Error(`${action} needs x and y in physical screen pixels`)
+          }
+          const x = Math.round(args.x)
+          const y = Math.round(args.y)
+          if (action === 'move') {
+            await human.move(x, y, Number.isFinite(args.ms) ? args.ms : 150)
+          } else {
+            const button = args.button === 'right' || args.button === 'middle' ? args.button : 'left'
+            const count = Number.isFinite(args.count) && args.count > 0 ? Math.min(3, Math.round(args.count)) : 1
+            await human.click(x, y, { button, count, ms: args.ms })
+          }
+          void noteUsedWindow()
+          return { action, ok: true, x, y }
+        }
+        if (action === 'key') {
+          if (!Number.isFinite(args.vk)) throw new Error('key needs vk (13 Enter, 9 Tab, 27 Escape)')
+          await human.key(Math.round(args.vk))
+          void noteUsedWindow()
+          return { action, ok: true }
+        }
+        if (action === 'goto') {
+          const target = typeof args.text === 'string' ? args.text.trim() : ''
+          if (!target) throw new Error('goto needs text (a URL)')
+          const before = await human.foreground()
+          if (Number.isFinite(args.x) && Number.isFinite(args.y)) {
+            await human.click(args.x, args.y, { ms: 150 })
+            // select whatever the address bar already holds, so the URL replaces it
+            await human.chord([17], 65)
+          } else {
+            await human.key(117)
+            await human.chord([17], 65)
+          }
+          const typingMs = Math.min(1200, Math.max(350, target.length * 18))
+          await human.type(target, 36, typingMs)
+          await human.key(13)
+          await new Promise((resolve) => setTimeout(resolve, Number.isFinite(args.ms) ? Math.max(600, args.ms) : 1800))
+          const landing = await human.foreground()
+          const changed = String(before?.title || '') !== String(landing?.title || '')
+          void noteUsedWindow()
+          return { action, ok: true, focused: String(landing?.title || '').slice(0, 200), changed }
+        }
+        if (action === 'type') {
+          const text = typeof args.text === 'string' ? args.text : ''
+          if (!text) throw new Error('type needs text')
+          const cps = Number.isFinite(args.cps) && args.cps > 0 ? args.cps : typingCps
+          const durationMs = Number.isFinite(args.durationMs) && args.durationMs > 0
+            ? args.durationMs
+            : typingDuration(text)
+          let focused = 'unchanged'
+          if (Number.isFinite(args.x) && Number.isFinite(args.y)) {
+            const reply = await human.focusType(args.x, args.y, text, { cps, durationMs })
+            focused = typeof reply.cursor === 'string' ? reply.cursor : 'unknown'
+          } else {
+            await human.type(text, cps, durationMs)
+          }
+          void noteUsedWindow()
+          return { action, ok: true, typed: text.length, focused, durationMs }
+        }
+        throw new Error(`unknown action "${action}"`)
       },
     }))
   }
@@ -394,7 +320,7 @@ export function apply(ctx, config = {}) {
   const captureTurnBaseline = async (sessionId) => {
     if (!human) return
     try {
-      const list = await human.windows()
+      const list = await human.windows('visible')
       turns.set(sessionId, {
         baseline: new Set(list.map((w) => Number(w.hwnd))),
         used: new Set(),
@@ -434,7 +360,7 @@ export function apply(ctx, config = {}) {
       return { minimized: 0, closed: 0 }
     }
     try {
-      const list = await human.windows()
+      const list = await human.windows('visible')
       const hostPid = process.pid
       const plan = new Map()
       const titles = new Map()
@@ -461,11 +387,11 @@ export function apply(ctx, config = {}) {
         index += 1
         try {
           if (action === 'close') {
-            await human.close(hwnd)
-            closed += 1
+            const reply = await human.close(hwnd)
+            if (reply?.done !== false) closed += 1
           } else {
-            await human.minimize(hwnd)
-            minimized += 1
+            const reply = await human.minimize(hwnd)
+            if (reply?.done !== false) minimized += 1
           }
         } catch {
           /* one stubborn window must not stop the rest */
@@ -505,7 +431,7 @@ export function apply(ctx, config = {}) {
   if (human) {
     ctx.effect(() => ctx.tools.register({
       name: 'human_cleanup_windows',
-      description: 'Put away what this conversation used: minimize the windows this turn opened or touched, and optionally close the ones it opened when the person says they are no longer needed.',
+      description: 'Put this turn away: minimize (or close) the windows it used, then bring the Harness window back to the front.',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       output: {
         schema: {

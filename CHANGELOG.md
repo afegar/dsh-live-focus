@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.6.3
+
+- Cleanup and the turn baseline now ask the helper for visible, restored, titled
+  windows only: 311 windows / 33 KB becomes 9 windows / 1.1 KB per call.
+- `goto` reports `changed`: it compares the window title before and after, so a
+  blocked navigation (for example GitHub's "leave this page?" guard) is visible
+  instead of silently reported as success.
+- A window is counted as minimized or closed only when Windows confirms it.
+- The stale-helper check verifies the recorded pid is still a powershell process
+  before killing it, so a reused pid can never hit an unrelated program.
+
+## 0.6.2
+
+- The pointer moves fast: 150 ms per move by default (was 450 ms), and a click
+  follows the arrival after 10-30 ms instead of 90-210 ms. Press and release are
+  25-50 ms. Pass `ms` to `human_action` to choose another speed.
+
+## 0.6.1
+
+- New `action: "goto"`: clicks the address bar, selects what is already there
+  (Ctrl+A), types the URL at a visible pace, presses Enter, waits, and returns
+  the landed window title. This closes the gap where typing stopped at the
+  address bar without ever navigating.
+- The helper gained a `chord` command (a key plus modifiers) to support that.
+
+## 0.6.0
+
+- **Tools merged 7 → 2** to cut the schema cost of every request:
+  - `human_action` with `action: move | click | type | key | position | status`
+  - `human_cleanup_windows` (unchanged behavior)
+- Descriptions trimmed; the old per-tool descriptions moved into the README.
+- Status moved into `human_action {action:"status"}`; the standalone
+  `live_focus_status` tool is gone, so the gate's counters stay reachable.
+- Helper processes left behind by an earlier plugin generation are now killed on
+  startup through a PID file, instead of accumulating.
+
 ## 0.5.0
 
 - Typing is now an even cadence, not a jittered one: short text takes about

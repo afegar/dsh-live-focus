@@ -208,13 +208,13 @@ function Ease([double]$t) {
   return $t * $t * (3.0 - 2.0 * $t)
 }
 
-function Invoke-HumanMove([int]$x, [int]$y, [int]$ms = 450) {
+function Invoke-HumanMove([int]$x, [int]$y, [int]$ms = 150) {
   $start = Get-Cursor
   $dx = $x - $start.x
   $dy = $y - $start.y
   $dist = [Math]::Sqrt($dx * $dx + $dy * $dy)
   if ($dist -lt 2) { [void][HumanInput]::SetCursorPos($x, $y); return }
-  if ($ms -lt 60) { $ms = 60 }
+  if ($ms -lt 40) { $ms = 40 }
 
   $rnd = New-Object System.Random
   # perpendicular bow, the way a hand arcs toward a target
@@ -226,7 +226,7 @@ function Invoke-HumanMove([int]$x, [int]$y, [int]$ms = 450) {
   $cx2 = $start.x + $dx * 0.7 + $nx * $bow * 0.35
   $cy2 = $start.y + $dy * 0.7 + $ny * $bow * 0.35
 
-  $steps = [Math]::Min(48, [Math]::Max(12, [int]($ms / 11)))
+  $steps = [Math]::Min(36, [Math]::Max(8, [int]($ms / 9)))
   $px = $start.x
   $py = $start.y
   for ($i = 1; $i -le $steps; $i++) {
@@ -244,23 +244,23 @@ function Invoke-HumanMove([int]$x, [int]$y, [int]$ms = 450) {
       $px = $ix
       $py = $iy
     }
-    $sleep = [Math]::Max(3, [int]($ms / $steps * (0.6 + $rnd.NextDouble() * 0.9)))
+    $sleep = [Math]::Max(1, [int]($ms / $steps * (0.6 + $rnd.NextDouble() * 0.9)))
     Start-Sleep -Milliseconds $sleep
   }
   [void][HumanInput]::SetCursorPos($x, $y)
 }
 
-function Invoke-HumanClick([int]$x, [int]$y, [string]$button = 'left', [int]$ms = 420, [int]$count = 1) {
+function Invoke-HumanClick([int]$x, [int]$y, [string]$button = 'left', [int]$ms = 150, [int]$count = 1) {
   Invoke-HumanMove $x $y $ms
   $rnd = New-Object System.Random
-  Start-Sleep -Milliseconds (90 + $rnd.Next(0, 120))
+  Start-Sleep -Milliseconds (10 + $rnd.Next(0, 20))
   $down = switch ($button) { 'right' { [HumanInput]::MOUSEEVENTF_RIGHTDOWN } 'middle' { [HumanInput]::MOUSEEVENTF_MIDDLEDOWN } default { [HumanInput]::MOUSEEVENTF_LEFTDOWN } }
   $up = switch ($button) { 'right' { [HumanInput]::MOUSEEVENTF_RIGHTUP } 'middle' { [HumanInput]::MOUSEEVENTF_MIDDLEUP } default { [HumanInput]::MOUSEEVENTF_LEFTUP } }
   for ($c = 0; $c -lt [Math]::Max(1, $count); $c++) {
     [HumanInput]::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds (55 + $rnd.Next(0, 70))
+    Start-Sleep -Milliseconds (25 + $rnd.Next(0, 25))
     [HumanInput]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero)
-    if ($c + 1 -lt $count) { Start-Sleep -Milliseconds (90 + $rnd.Next(0, 60)) }
+    if ($c + 1 -lt $count) { Start-Sleep -Milliseconds (70 + $rnd.Next(0, 50)) }
   }
 }
 
@@ -304,7 +304,7 @@ function Invoke-HumanType([string]$text, [double]$cps = 7.5, [int]$minMs = 0, [i
   }
 }
 
-function Invoke-HumanFocusType([int]$x, [int]$y, [string]$text, [double]$cps = 7.5, [int]$minMs = 0, [int]$waitMs = 1500, [int]$durationMs = 0, [int]$moveMs = 520) {
+function Invoke-HumanFocusType([int]$x, [int]$y, [string]$text, [double]$cps = 7.5, [int]$minMs = 0, [int]$waitMs = 1500, [int]$durationMs = 0, [int]$moveMs = 180) {
   # the pointer travels to the field in plain sight, then clicks
   Invoke-HumanClick $x $y 'left' $moveMs 1
   # a person waits for the caret to appear before the first key: the text field
@@ -339,9 +339,16 @@ function Convert-Window($w) {
   }
 }
 
-function Get-WindowList {
+function Get-WindowList([string]$filter = '') {
   $items = @()
-  foreach ($w in [HumanInput]::ListWindows()) { $items += (Convert-Window $w) }
+  foreach ($w in [HumanInput]::ListWindows()) {
+    # 'visible' keeps only what a turn cleanup could act on: restored, visible, titled
+    if ($filter -eq 'visible') {
+      if (-not $w.visible -or $w.minimized) { continue }
+      if ([string]::IsNullOrWhiteSpace($w.title)) { continue }
+    }
+    $items += (Convert-Window $w)
+  }
   return $items
 }
 
@@ -372,7 +379,16 @@ while ($true) {
       'click' { Invoke-HumanClick ([int]$req.x) ([int]$req.y) (Get-Str $req.button 'left') ([int](Get-Num $req.ms 420)) ([int](Get-Num $req.count 1)); Write-Line @{ id = $id; ok = $true } }
       'type' { Invoke-HumanType (Get-Str $req.text '') (Get-Num $req.cps 7.5); Write-Line @{ id = $id; ok = $true } }
       'key' { $vk = [int]$req.vk; [HumanInput]::VirtualKey([uint16]$vk, $false); Start-Sleep -Milliseconds 25; [HumanInput]::VirtualKey([uint16]$vk, $true); Write-Line @{ id = $id; ok = $true } }
-      'windows' { Write-Line @{ id = $id; ok = $true; windows = (Get-WindowList) } }
+      'chord' {
+        $vk = [uint16][int]$req.vk
+        $mods = @()
+        if ($req.mods) { foreach ($m in $req.mods) { $mods += [uint16][int]$m } }
+        foreach ($m in $mods) { [HumanInput]::VirtualKey($m, $false); Start-Sleep -Milliseconds 20 }
+        [HumanInput]::VirtualKey($vk, $false); Start-Sleep -Milliseconds 30; [HumanInput]::VirtualKey($vk, $true)
+        foreach ($m in $mods) { [HumanInput]::VirtualKey($m, $true); Start-Sleep -Milliseconds 15 }
+        Write-Line @{ id = $id; ok = $true }
+      }
+      'windows' { Write-Line @{ id = $id; ok = $true; windows = (Get-WindowList (Get-Str $req.filter '')) } }
       'foreground' { Write-Line @{ id = $id; ok = $true; window = (Convert-Window ([HumanInput]::Foreground())) } }
       'cursor' { Write-Line @{ id = $id; ok = $true; kind = [HumanInput]::CursorKind(); hcursor = [HumanInput]::CursorHandle() } }
       'focustype' { $kind = Invoke-HumanFocusType ([int]$req.x) ([int]$req.y) (Get-Str $req.text '') (Get-Num $req.cps 7.5) ([int](Get-Num $req.minMs 0)) ([int](Get-Num $req.waitMs 1500)) ([int](Get-Num $req.durationMs 0)) ([int](Get-Num $req.moveMs 520)); Write-Line @{ id = $id; ok = $true; cursor = $kind } }

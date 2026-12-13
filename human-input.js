@@ -7,12 +7,44 @@
  * with a human rhythm.
  */
 
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SCRIPT = join(HERE, 'scripts', 'windows-input.ps1')
+const PID_FILE = join(tmpdir(), 'dsh-live-focus-helper.json')
+
+/** True only when that pid is still a powershell process, so a reused pid is never killed. */
+function isPowerShell(pid) {
+  try {
+    const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 3000,
+    })
+    return /powershell\.exe/i.test(out)
+  } catch {
+    return false
+  }
+}
+
+/** Best-effort: a helper left behind by an earlier plugin generation is killed. */
+function killStaleHelper() {
+  try {
+    if (!existsSync(PID_FILE)) return
+    const data = JSON.parse(readFileSync(PID_FILE, 'utf8'))
+    const age = Date.now() - Number(data?.at || 0)
+    if (Number.isFinite(data?.pid) && data.pid > 0 && age >= 0 && age < 900000 && isPowerShell(data.pid)) {
+      try { process.kill(data.pid, 'SIGKILL') } catch {}
+    }
+  } catch {
+    /* a corrupt pid file must not block startup */
+  }
+  try { rmSync(PID_FILE, { force: true }) } catch {}
+}
 
 /** Resolve a shell that can run the helper: Windows PowerShell ships with Windows. */
 function powershellCommand() {
@@ -34,6 +66,7 @@ export class HumanInput {
   async ensure(timeoutMs = 15000) {
     if (this.proc && !this.proc.killed) return
     if (this.starting) return this.starting
+    killStaleHelper()
     this.starting = new Promise((resolve, reject) => {
       let settled = false
       const child = spawn(
@@ -62,6 +95,7 @@ export class HumanInput {
           let message
           try { message = JSON.parse(line) } catch { continue }
           if (message && message.ready === true && !settled) {
+            try { writeFileSync(PID_FILE, JSON.stringify({ pid: child.pid, at: Date.now() })) } catch {}
             settled = true
             clearTimeout(timer)
             resolve()
@@ -177,13 +211,22 @@ export class HumanInput {
     return this.request({ cmd: 'key', vk })
   }
 
+  /** Press one key while holding modifiers, e.g. chord([17], 65) for Ctrl+A. */
+  chord(mods, vk) {
+    return this.request({ cmd: 'chord', mods, vk })
+  }
+
   position() {
     return this.request({ cmd: 'pos' })
   }
 
-  /** Every top-level window with pid, title, class, visibility and minimized state. */
-  async windows() {
-    const reply = await this.request({ cmd: 'windows' }, 30000)
+  /**
+   * Top-level windows with pid, title, class, visibility and minimized state.
+   * `filter: 'visible'` keeps only visible, restored, titled windows, which is
+   * all the turn baseline and the cleanup ever look at (and much less JSON).
+   */
+  async windows(filter) {
+    const reply = await this.request({ cmd: 'windows', filter }, 30000)
     return Array.isArray(reply.windows) ? reply.windows : []
   }
 
@@ -206,6 +249,7 @@ export class HumanInput {
     const child = this.proc
     this.proc = null
     this.starting = null
+    try { rmSync(PID_FILE, { force: true }) } catch {}
     if (!child) return
     try { child.stdin.end() } catch {}
     try { child.kill() } catch {}
