@@ -159,23 +159,17 @@ export function apply(ctx, config = {}) {
   }))
 
   const human = process.platform === 'win32' ? new HumanInput(config.humanInput ?? {}) : null
-  const typingCps = Number.isFinite(config.typingCharsPerSecond) && config.typingCharsPerSecond > 0
-    ? config.typingCharsPerSecond
-    : 7.5
-  const typingMinMs = Number.isFinite(config.typingMinDurationMs) && config.typingMinDurationMs >= 0
-    ? config.typingMinDurationMs
-    : 2500
-  const shortTextLimit = Number.isFinite(config.typingShortTextLimit) ? config.typingShortTextLimit : 24
-  const typingShortMs = Number.isFinite(config.typingShortMs) ? config.typingShortMs : 1600
-  const typingLongMs = Number.isFinite(config.typingLongMs) ? config.typingLongMs : 5500
+  // Text is typed at 10 characters per second, code at 20 characters per second.
+  const textCps = Number.isFinite(config.typingTextCps) && config.typingTextCps > 0 ? config.typingTextCps : 10
+  const codeCps = Number.isFinite(config.typingCodeCps) && config.typingCodeCps > 0 ? config.typingCodeCps : 20
   const returnToHarness = config.returnToHarness !== false
 
-  /** An even cadence: short text takes about 1.6 s, longer content about 5.5 s. */
-  const typingDuration = (text) => {
+  /** Even cadence: text at 10 cps, code at 20 cps; each key gets the same delay. */
+  const typingDuration = (text, mode) => {
     const length = typeof text === 'string' ? text.length : 0
     if (length <= 0) return 0
-    if (length <= shortTextLimit) return Math.min(2000, Math.max(1000, typingShortMs))
-    return Math.min(6000, Math.max(5000, typingLongMs))
+    const cps = mode === 'code' ? codeCps : textCps
+    return Math.max(1, Math.round((length * 1000) / cps))
   }
 
   if (human) {
@@ -185,7 +179,7 @@ export function apply(ctx, config = {}) {
 
     ctx.effect(() => ctx.tools.register({
       name: 'human_action',
-      description: 'One desktop action: move, click, type, key, position or status. type aims first (x,y: the pointer travels, clicks, waits for the caret) then types evenly: 1.6 s short, 5.5 s long.',
+      description: 'One desktop action: move, click, type, key, goto, position or status. type aims first (x,y) then types evenly, text 10 cps, code 20 cps. goto waits until the page loads and reloads on failure.',
       parameters: {
         type: 'object',
         properties: {
@@ -198,6 +192,7 @@ export function apply(ctx, config = {}) {
           count: { type: 'number' },
           ms: { type: 'number' },
           cps: { type: 'number' },
+          mode: { type: 'string', enum: ['text', 'code'] },
           durationMs: { type: 'number' },
         },
         required: ['action'],
@@ -214,6 +209,8 @@ export function apply(ctx, config = {}) {
             typed: { type: 'number' },
             focused: { type: 'string' },
             changed: { type: 'boolean' },
+            settled: { type: 'boolean' },
+            reloaded: { type: 'number' },
             durationMs: { type: 'number' },
             activeSessionId: { type: 'string' },
             allowed: { type: 'number' },
@@ -277,19 +274,52 @@ export function apply(ctx, config = {}) {
           const typingMs = Math.min(1200, Math.max(350, target.length * 18))
           await human.type(target, 36, typingMs)
           await human.key(13)
-          await new Promise((resolve) => setTimeout(resolve, Number.isFinite(args.ms) ? Math.max(600, args.ms) : 1800))
-          const landing = await human.foreground()
-          const changed = String(before?.title || '') !== String(landing?.title || '')
+          // Wait until the page is really loaded: a loading tab, a reset page and
+          // a page that never changes title are all still "not ready".
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+          const loadingAgain = /(正在加载|加载中|Loading|无标题|New Tab|新建标签页)/i
+          const failedAgain = /(ERR_|无法访问|can.t be reached|Problem loading|This site)/i
+          const startedAt = Date.now()
+          const waitMs = Number.isFinite(args.ms) ? Math.max(600, args.ms) : 12000
+          const beforeTitle = String(before?.title || '')
+          let landing = before
+          let reloaded = 0
+          let changed = false
+          let settled = false
+          while (Date.now() - startedAt < waitMs) {
+            await sleep(350)
+            landing = await human.foreground()
+            const now = String(landing?.title || '')
+            changed = now !== beforeTitle
+            if (failedAgain.test(now) && reloaded < 3) {
+              await human.key(116) // F5: reload after a failed load
+              reloaded += 1
+              await sleep(1200)
+              continue
+            }
+            if (changed && !loadingAgain.test(now)) {
+              settled = true
+              break
+            }
+          }
           void noteUsedWindow()
-          return { action, ok: true, focused: String(landing?.title || '').slice(0, 200), changed }
+          return {
+            action,
+            ok: true,
+            focused: String(landing?.title || '').slice(0, 200),
+            changed,
+            reloaded,
+            settled,
+          }
         }
         if (action === 'type') {
           const text = typeof args.text === 'string' ? args.text : ''
           if (!text) throw new Error('type needs text')
-          const cps = Number.isFinite(args.cps) && args.cps > 0 ? args.cps : typingCps
+          const mode = args.mode === 'code' ? 'code' : 'text'
+          const cps = Number.isFinite(args.cps) && args.cps > 0 ? args.cps : (mode === 'code' ? codeCps : textCps)
           const durationMs = Number.isFinite(args.durationMs) && args.durationMs > 0
             ? args.durationMs
-            : typingDuration(text)
+            : typingDuration(text, mode)
           let focused = 'unchanged'
           if (Number.isFinite(args.x) && Number.isFinite(args.y)) {
             const reply = await human.focusType(args.x, args.y, text, { cps, durationMs })

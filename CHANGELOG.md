@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+- Typing pace follows the person's rule: text at 10 characters per second, code
+  at 20 (`mode: "code"`); each key gets the same delay.
+- `goto` now waits for the page to really load: it polls the window title until
+  the tab leaves the loading state, detects error pages and presses F5 up to
+  three times, and reports `settled` / `reloaded` / `changed`.
+
 ## 0.6.3
 
 - Cleanup and the turn baseline now ask the helper for visible, restored, titled
