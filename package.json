@@ -1,7 +1,7 @@
 {
   "name": "dsh-live-focus",
-  "version": "0.7.0",
-  "description": "Two tools: one desktop action (aim, click, type like a person) and one wrap-up (put the turn's windows away, back to the Harness). Only the conversation on screen may drive the desktop.",
+  "version": "0.8.0",
+  "description": "Zero-token desktop control: a job file drives human-like pointer, click, typing and code popup; no tool schemas are registered. Only the conversation on screen may drive the desktop.",
   "type": "module",
   "main": "index.js",
   "exports": {

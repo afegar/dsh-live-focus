@@ -224,3 +224,15 @@ dsh plugin --profile desktop add /绝对路径/dsh-live-focus
 ## 许可
 
 MIT
+
+
+## 0.8.0 — 零 Token 文件驱动 + 代码弹窗
+
+- 插件不再向模型注册任何工具，**每次请求 0 token**；控制走文件：
+  `.live-focus/job.json`（`{id, actions:[...]}`）→ 插件执行 → `result.json`。
+- 动作：`move` / `click` / `type`（mode text 10 cps、code 20 cps）/ `key` / `goto` /
+  `show` / `cleanup` / `status` / `position`。
+- `goto` 等页面真正加载完成（标题离开“正在加载”），错误页自动 F5 最多 3 次，
+  返回 `settled` / `reloaded` / `changed`。
+- `show` 打开一个独立弹窗，以 20 字/秒逐字展示要写入的代码；回合结束一并收尾。
+- 指针 ~80ms 到位（忙等计时，绕开 Start-Sleep 的 15ms 粒度），到达后 6–16ms 点击。

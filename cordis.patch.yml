@@ -12,3 +12,4 @@
         cleanupAfterTurn: minimize
         cleanupOnlyTouched: false
         returnToHarness: true
+        controlDir: 'C:\Users\lld\Documents\deepseek-harness\default-workspace\.live-focus'

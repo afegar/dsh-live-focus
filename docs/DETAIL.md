@@ -124,3 +124,13 @@ quickest way to check that the client half is reporting.
 - Denials are model-facing text, not an interactive prompt.
 - The Host half needs the tool registry; the client half is only active in the
   Web surface (it is inert on other surfaces).
+
+
+## 0.8.0 file-driven control
+
+The plugin registers no tools (0 tokens per request). The conversation writes
+`job.json` (`{id, actions}`) into `controlDir`; the plugin executes the actions
+in order and writes `result.json`. Actions: move, click, type (text 10 cps,
+code 20 cps), key, goto (waits for load, F5 on error up to 3 times, reports
+settled/reloaded/changed), show (opens a separate popup window that types the
+code at 20 cps), cleanup, status, position.

@@ -7,7 +7,10 @@
  */
 
 import { STATUS_PATH, REPORT_HEADER } from './shared.js'
-import { HumanInput } from './human-input.js'
+const { HumanInput } = await import('./human-input.js?t=' + Date.now())
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 /** Desktop-control tool families that need the person's eyes on the conversation. */
 const DEFAULT_PREFIXES = ['mcp__wincu__', 'human_']
@@ -174,165 +177,6 @@ export function apply(ctx, config = {}) {
 
   if (human) {
     ctx.effect(() => () => human.dispose())
-
-    const renderValue = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
-
-    ctx.effect(() => ctx.tools.register({
-      name: 'human_action',
-      description: 'One desktop action: move, click, type, key, goto, position or status. type aims first (x,y) then types evenly, text 10 cps, code 20 cps. goto waits until the page loads and reloads on failure.',
-      parameters: {
-        type: 'object',
-        properties: {
-          action: { type: 'string', enum: ['move', 'click', 'type', 'key', 'goto', 'position', 'status'] },
-          x: { type: 'number' },
-          y: { type: 'number' },
-          text: { type: 'string' },
-          vk: { type: 'number' },
-          button: { type: 'string', enum: ['left', 'right', 'middle'] },
-          count: { type: 'number' },
-          ms: { type: 'number' },
-          cps: { type: 'number' },
-          mode: { type: 'string', enum: ['text', 'code'] },
-          durationMs: { type: 'number' },
-        },
-        required: ['action'],
-        additionalProperties: false,
-      },
-      output: {
-        schema: {
-          type: 'object',
-          properties: {
-            action: { type: 'string' },
-            ok: { type: 'boolean' },
-            x: { type: 'number' },
-            y: { type: 'number' },
-            typed: { type: 'number' },
-            focused: { type: 'string' },
-            changed: { type: 'boolean' },
-            settled: { type: 'boolean' },
-            reloaded: { type: 'number' },
-            durationMs: { type: 'number' },
-            activeSessionId: { type: 'string' },
-            allowed: { type: 'number' },
-            denied: { type: 'number' },
-          },
-          required: ['action', 'ok'],
-          additionalProperties: false,
-        },
-        render: renderValue,
-      },
-      execute: async (args) => {
-        const action = String(args.action || '')
-        if (action === 'position') {
-          const point = await human.position()
-          return { action, ok: true, x: Number(point.x) || 0, y: Number(point.y) || 0 }
-        }
-        if (action === 'status') {
-          const current = snapshot()
-          return {
-            action,
-            ok: true,
-            activeSessionId: current.activeSessionId,
-            allowed: current.allowed,
-            denied: current.denied,
-          }
-        }
-        if (action === 'move' || action === 'click') {
-          if (!Number.isFinite(args.x) || !Number.isFinite(args.y)) {
-            throw new Error(`${action} needs x and y in physical screen pixels`)
-          }
-          const x = Math.round(args.x)
-          const y = Math.round(args.y)
-          if (action === 'move') {
-            await human.move(x, y, Number.isFinite(args.ms) ? args.ms : 150)
-          } else {
-            const button = args.button === 'right' || args.button === 'middle' ? args.button : 'left'
-            const count = Number.isFinite(args.count) && args.count > 0 ? Math.min(3, Math.round(args.count)) : 1
-            await human.click(x, y, { button, count, ms: args.ms })
-          }
-          void noteUsedWindow()
-          return { action, ok: true, x, y }
-        }
-        if (action === 'key') {
-          if (!Number.isFinite(args.vk)) throw new Error('key needs vk (13 Enter, 9 Tab, 27 Escape)')
-          await human.key(Math.round(args.vk))
-          void noteUsedWindow()
-          return { action, ok: true }
-        }
-        if (action === 'goto') {
-          const target = typeof args.text === 'string' ? args.text.trim() : ''
-          if (!target) throw new Error('goto needs text (a URL)')
-          const before = await human.foreground()
-          if (Number.isFinite(args.x) && Number.isFinite(args.y)) {
-            await human.click(args.x, args.y, { ms: 150 })
-            // select whatever the address bar already holds, so the URL replaces it
-            await human.chord([17], 65)
-          } else {
-            await human.key(117)
-            await human.chord([17], 65)
-          }
-          const typingMs = Math.min(1200, Math.max(350, target.length * 18))
-          await human.type(target, 36, typingMs)
-          await human.key(13)
-          // Wait until the page is really loaded: a loading tab, a reset page and
-          // a page that never changes title are all still "not ready".
-          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-          const loadingAgain = /(正在加载|加载中|Loading|无标题|New Tab|新建标签页)/i
-          const failedAgain = /(ERR_|无法访问|can.t be reached|Problem loading|This site)/i
-          const startedAt = Date.now()
-          const waitMs = Number.isFinite(args.ms) ? Math.max(600, args.ms) : 12000
-          const beforeTitle = String(before?.title || '')
-          let landing = before
-          let reloaded = 0
-          let changed = false
-          let settled = false
-          while (Date.now() - startedAt < waitMs) {
-            await sleep(350)
-            landing = await human.foreground()
-            const now = String(landing?.title || '')
-            changed = now !== beforeTitle
-            if (failedAgain.test(now) && reloaded < 3) {
-              await human.key(116) // F5: reload after a failed load
-              reloaded += 1
-              await sleep(1200)
-              continue
-            }
-            if (changed && !loadingAgain.test(now)) {
-              settled = true
-              break
-            }
-          }
-          void noteUsedWindow()
-          return {
-            action,
-            ok: true,
-            focused: String(landing?.title || '').slice(0, 200),
-            changed,
-            reloaded,
-            settled,
-          }
-        }
-        if (action === 'type') {
-          const text = typeof args.text === 'string' ? args.text : ''
-          if (!text) throw new Error('type needs text')
-          const mode = args.mode === 'code' ? 'code' : 'text'
-          const cps = Number.isFinite(args.cps) && args.cps > 0 ? args.cps : (mode === 'code' ? codeCps : textCps)
-          const durationMs = Number.isFinite(args.durationMs) && args.durationMs > 0
-            ? args.durationMs
-            : typingDuration(text, mode)
-          let focused = 'unchanged'
-          if (Number.isFinite(args.x) && Number.isFinite(args.y)) {
-            const reply = await human.focusType(args.x, args.y, text, { cps, durationMs })
-            focused = typeof reply.cursor === 'string' ? reply.cursor : 'unknown'
-          } else {
-            await human.type(text, cps, durationMs)
-          }
-          void noteUsedWindow()
-          return { action, ok: true, typed: text.length, focused, durationMs }
-        }
-        throw new Error(`unknown action "${action}"`)
-      },
-    }))
   }
 
   // ---- turn cleanup: put away what this conversation used when its turn ends ----
@@ -441,6 +285,7 @@ export function apply(ctx, config = {}) {
         const harness = list.find((window) => Number(window.pid) === hostPid
           && window.visible
           && String(window.title || '').trim())
+          || list.find((window) => window.visible && /DeepSeek Harness/i.test(String(window.title || '')))
         if (harness) {
           try {
             await human.activate(harness.hwnd)
@@ -459,22 +304,6 @@ export function apply(ctx, config = {}) {
   }
 
   if (human) {
-    ctx.effect(() => ctx.tools.register({
-      name: 'human_cleanup_windows',
-      description: 'Put this turn away: minimize (or close) the windows it used, then bring the Harness window back to the front.',
-      parameters: { type: 'object', properties: {}, additionalProperties: false },
-      output: {
-        schema: {
-          type: 'object',
-          properties: { minimized: { type: 'number' }, closed: { type: 'number' } },
-          required: ['minimized', 'closed'],
-          additionalProperties: false,
-        },
-        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-      },
-      execute: async () => cleanUpTurn(activeNow()),
-    }))
-
     ctx.on('session/event', (session, event) => {
       try {
         const type = event?.type
@@ -549,4 +378,168 @@ export function apply(ctx, config = {}) {
       })
     })
   })
+
+  // ---- file-driven control ----
+  // The plugin registers no tools, so it adds nothing to the tool list and costs
+  // no tokens. The conversation writes a job file; the plugin executes it and
+  // reports to a result file.
+  if (human) {
+    const controlDir = config.controlDir || join(tmpdir(), 'dsh-live-focus-control')
+    try { mkdirSync(controlDir, { recursive: true }) } catch {}
+    const jobPath = join(controlDir, 'job.json')
+    const resultPath = join(controlDir, 'result.json')
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    const loadingAgain = /(正在加载|加载中|Loading|无标题|New Tab|新建标签页)/i
+    const failedAgain = /(ERR_|无法访问|can.t be reached|Problem loading|This site)/i
+    let lastJob = ''
+    let busy = false
+
+    const runAction = async (a) => {
+      const action = String(a?.action || '')
+      if (action === 'status') {
+        const current = snapshot()
+        return {
+          action,
+          ok: true,
+          activeSessionId: current.activeSessionId,
+          allowed: current.allowed,
+          denied: current.denied,
+          lastCleanup: current.lastCleanup,
+        }
+      }
+      if (action === 'position') {
+        const point = await human.position()
+        return { action, ok: true, x: Number(point.x) || 0, y: Number(point.y) || 0 }
+      }
+      if (action === 'move' || action === 'click') {
+        if (!Number.isFinite(a.x) || !Number.isFinite(a.y)) throw new Error(`${action} needs x and y in physical screen pixels`)
+        const x = Math.round(a.x)
+        const y = Math.round(a.y)
+        if (action === 'move') {
+          await human.move(x, y, Number.isFinite(a.ms) ? a.ms : 80)
+        } else {
+          const button = a.button === 'right' || a.button === 'middle' ? a.button : 'left'
+          const count = Number.isFinite(a.count) && a.count > 0 ? Math.min(3, Math.round(a.count)) : 1
+          await human.click(x, y, { button, count, ms: a.ms })
+        }
+        void noteUsedWindow()
+        return { action, ok: true, x, y }
+      }
+      if (action === 'key') {
+        if (!Number.isFinite(a.vk)) throw new Error('key needs vk (13 Enter, 9 Tab, 27 Escape)')
+        await human.key(Math.round(a.vk))
+        void noteUsedWindow()
+        return { action, ok: true }
+      }
+      if (action === 'type') {
+        const text = typeof a.text === 'string' ? a.text : ''
+        if (!text) throw new Error('type needs text')
+        const mode = a.mode === 'code' ? 'code' : 'text'
+        const cps = Number.isFinite(a.cps) && a.cps > 0 ? a.cps : (mode === 'code' ? codeCps : textCps)
+        const durationMs = Number.isFinite(a.durationMs) && a.durationMs > 0 ? a.durationMs : typingDuration(text, mode)
+        let focused = 'unchanged'
+        if (Number.isFinite(a.x) && Number.isFinite(a.y)) {
+          const reply = await human.focusType(a.x, a.y, text, { cps, durationMs })
+          focused = typeof reply.cursor === 'string' ? reply.cursor : 'unknown'
+        } else {
+          await human.type(text, cps, durationMs)
+        }
+        void noteUsedWindow()
+        return { action, ok: true, typed: text.length, focused, durationMs }
+      }
+      if (action === 'goto') {
+        const target = typeof a.text === 'string' ? a.text.trim() : ''
+        if (!target) throw new Error('goto needs text (a URL)')
+        const before = await human.foreground()
+        if (Number.isFinite(a.x) && Number.isFinite(a.y)) {
+          await human.click(a.x, a.y, { ms: 80 })
+          await human.chord([17], 65)
+        } else {
+          await human.key(117)
+          await human.chord([17], 65)
+        }
+        const typingMs = Math.max(250, Math.round((target.length * 1000) / textCps))
+        await human.type(target, textCps, typingMs)
+        await human.key(13)
+        const startedAt = Date.now()
+        const waitMs = Number.isFinite(a.ms) ? Math.max(600, a.ms) : 15000
+        const beforeTitle = String(before?.title || '')
+        let landing = before
+        let reloaded = 0
+        let changed = false
+        let settled = false
+        while (Date.now() - startedAt < waitMs) {
+          await sleep(350)
+          landing = await human.foreground()
+          const now = String(landing?.title || '')
+          changed = now !== beforeTitle
+          if (failedAgain.test(now) && reloaded < 3) {
+            await human.key(116)
+            reloaded += 1
+            await sleep(1200)
+            continue
+          }
+          if (changed && !loadingAgain.test(now)) {
+            settled = true
+            break
+          }
+        }
+        void noteUsedWindow()
+        return {
+          action,
+          ok: true,
+          focused: String(landing?.title || '').slice(0, 200),
+          changed,
+          reloaded,
+          settled,
+        }
+      }
+      if (action === 'show') {
+        const text = typeof a.text === 'string' ? a.text : ''
+        if (!text) throw new Error('show needs text')
+        const title = typeof a.title === 'string' && a.title ? a.title : `dsh-live-focus code ${Date.now()}`
+        const cps = Number.isFinite(a.cps) && a.cps > 0 ? a.cps : codeCps
+        human.showCode(title, text, { cps })
+        let hwnd = 0
+        for (let i = 0; i < 24 && !hwnd; i += 1) {
+          await sleep(150)
+          try {
+            const list = await human.windows('visible')
+            const found = list.find((w) => String(w.title || '') === title)
+            if (found) hwnd = Number(found.hwnd)
+          } catch {
+            /* the popup may still be starting */
+          }
+        }
+        if (hwnd) touched.add(hwnd)
+        return { action, ok: true, title, hwnd }
+      }
+      if (action === 'cleanup') {
+        const r = await cleanUpTurn(activeNow())
+        return { action, ok: true, minimized: r.minimized, closed: r.closed }
+      }
+      throw new Error(`unknown action "${action}"`)
+    }
+
+    const timer = setInterval(async () => {
+      if (busy) return
+      let job
+      try { job = JSON.parse(readFileSync(jobPath, 'utf8').replace(/^\uFEFF/, '')) } catch { return }
+      if (!job || !job.id || job.id === lastJob) return
+      busy = true
+      lastJob = job.id
+      try {
+        const results = []
+        for (const a of Array.isArray(job.actions) ? job.actions : []) {
+          try { results.push(await runAction(a)) }
+          catch (error) { results.push({ action: String(a?.action || ''), ok: false, error: String(error?.message || error) }) }
+        }
+        try { writeFileSync(resultPath, JSON.stringify({ id: job.id, at: Date.now(), results })) } catch {}
+      } catch {
+        /* never let one bad job stop the watcher */
+      }
+      busy = false
+    }, 250)
+    ctx.effect(() => () => clearInterval(timer))
+  }
 }

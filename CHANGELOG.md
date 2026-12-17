@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.0
+
+- **Zero tokens**: the plugin registers no tools at all. The conversation writes
+  `.live-focus/job.json` (`{ id, actions: [...] }`) and the plugin writes
+  `result.json`; nothing is added to the model's tool list or prompt.
+- New `show` action opens a separate code popup window that types the code at
+  20 chars/s, so edits are shown in a window of their own.
+- Pointer is fast: ~80 ms per move with a precise busy-wait clock (Start-Sleep's
+  15 ms tick was what made it crawl), ~6-16 ms settle, 18-32 ms press.
+- `goto` waits for the page: 350 ms title polls, F5 on error pages (up to 3),
+  `settled` only when the loading state is gone.
+
 ## 0.7.0
 
 - Typing pace follows the person's rule: text at 10 characters per second, code

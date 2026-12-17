@@ -236,6 +236,26 @@ export class HumanInput {
     return reply.window || null
   }
 
+  /**
+   * Open the code popup: a separate window that types `text` at `cps` chars/s.
+   * Returns the child process; the window is found through windows() by title.
+   */
+  showCode(title, text, options = {}) {
+    const b64 = Buffer.from(String(text ?? ''), 'utf8').toString('base64')
+    const cps = Number.isFinite(options.cps) && options.cps > 0 ? options.cps : 20
+    const script = join(HERE, 'scripts', 'show-code.ps1')
+    const child = spawn(
+      this.shell,
+      ['-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script, '-B64', b64, '-Title', String(title), '-Cps', String(cps)],
+      { stdio: 'ignore', windowsHide: false },
+    )
+    this.popups = this.popups || new Set()
+    this.popups.add(child)
+    child.on('exit', () => { try { this.popups.delete(child) } catch {} })
+    child.on('error', () => { try { this.popups.delete(child) } catch {} })
+    return child
+  }
+
   minimize(hwnd) {
     return this.request({ cmd: 'minimize', hwnd: Math.round(hwnd) }, 20000)
   }
