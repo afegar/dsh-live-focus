@@ -137,6 +137,18 @@ export function apply(ctx, config = {}) {
     if (!enabled) return
     const name = exec?.name
     if (!matches(name)) return undefined
+    // Enforcement: these wincu tools act without a real mouse move or paste text
+    // instantly; the human pipeline (.live-focus click/type/goto) must be used.
+    const NO_MOUSE = config.blockNonMouse === false ? new Set() : new Set([
+      'mcp__wincu__windows_computer_use_invoke',
+      'mcp__wincu__windows_computer_use_set_value',
+      'mcp__wincu__windows_computer_use_type_text',
+      'mcp__wincu__windows_computer_use_batch',
+    ])
+    if (NO_MOUSE.has(name)) {
+      state.denied += 1
+      return { reason: '已禁用非鼠标操作：请把动作写进 .live-focus/job.json（click 会先移动真实指针再点击，type 逐字匀速输入，goto 等页面加载并自动重试）。' }
+    }
     const sessionId = sessionOf(exec)
     if (!sessionId) return undefined
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1
+
+- The guard now blocks the wincu tools that act without a real mouse (invoke/set_value/type_text/batch) and tells the model to use .live-focus click/type/goto instead.
+
 ## 0.8.0
 
 - **Zero tokens**: the plugin registers no tools at all. The conversation writes
